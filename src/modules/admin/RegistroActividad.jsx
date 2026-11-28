@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../config/supabaseClient';
 import { useTheme } from '../../context/ThemeContext';
@@ -56,8 +56,10 @@ export default function RegistroActividad() {
   const [periodo, setPeriodo] = useState(rangoUltimos30Dias);
   const [pagina, setPagina] = useState(0);
   const [totalLogs, setTotalLogs] = useState(0);
+  const solicitudRef = useRef(0);
 
   const cargarLogs = useCallback(async (paginaSolicitada = pagina) => {
+    const solicitud = ++solicitudRef.current;
     setCargando(true);
     setError('');
     let consulta = supabase
@@ -75,20 +77,28 @@ export default function RegistroActividad() {
       if (/^\d+$/.test(termino)) filtros.push(`registro_id.eq.${termino}`);
       consulta = consulta.or(filtros.join(','));
     }
-    const { data, error: err, count } = await consulta;
 
-    if (err) {
-      setError(err.message || 'No se pudo cargar la auditoría.');
-    } else {
-      setLogs(data || []);
-      setTotalLogs(count || 0);
+    try {
+      const { data, error: err, count } = await consulta;
+      if (solicitud !== solicitudRef.current) return;
+      if (err) {
+        setError(err.message || 'No se pudo cargar la auditoría.');
+      } else {
+        setLogs(data || []);
+        setTotalLogs(count || 0);
+      }
+    } catch (err) {
+      if (solicitud === solicitudRef.current) {
+        setError(err.message || 'No se pudo cargar la auditoría.');
+      }
+    } finally {
+      if (solicitud === solicitudRef.current) setCargando(false);
     }
-    setCargando(false);
   }, [accionFiltro, busquedaAplicada, pagina, periodo, tablaFiltro]);
 
   useEffect(() => {
-    cargarLogs();
-  }, [cargarLogs]);
+    cargarLogs(pagina);
+  }, [cargarLogs, pagina]);
 
   useEffect(() => {
     const temporizador = window.setTimeout(() => {
@@ -141,7 +151,7 @@ export default function RegistroActividad() {
             <ArrowLeft size={16} /> Volver al panel
           </button>
           <button
-            onClick={cargarLogs}
+            onClick={() => cargarLogs(pagina)}
             disabled={cargando}
             className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition disabled:opacity-60 ${card} ${muted} hover:opacity-80`}
           >
@@ -290,7 +300,7 @@ export default function RegistroActividad() {
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={pagina === 0}
+              disabled={pagina === 0 || cargando}
               onClick={() => setPagina((actual) => actual - 1)}
               className={`rounded-lg border p-2 disabled:opacity-40 ${input}`}
               aria-label="Página anterior"
@@ -299,7 +309,7 @@ export default function RegistroActividad() {
             </button>
             <button
               type="button"
-              disabled={(pagina + 1) * POR_PAGINA >= totalLogs}
+              disabled={(pagina + 1) * POR_PAGINA >= totalLogs || cargando}
               onClick={() => setPagina((actual) => actual + 1)}
               className={`rounded-lg border p-2 disabled:opacity-40 ${input}`}
               aria-label="Página siguiente"

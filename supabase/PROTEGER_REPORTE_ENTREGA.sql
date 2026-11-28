@@ -1,48 +1,4 @@
--- ============================================================
---  PROTEGER EL REPORTE DE ENTREGA
--- ------------------------------------------------------------
---  El reporte de entrega (estado del pollo, observaciones y
---  fotos) es informacion reservada del ADMINISTRADOR. Antes
---  vivia en public.pedido_recepciones y, como RLS trabaja por
---  fila y no por columna, el superadmin podia leer esas
---  columnas por la API igual que el administrador.
---
---  Aqui el reporte se muda a su propia tabla:
---
---    public.pedido_reportes_entrega
---      - la escribe solo la RPC de envio (SECURITY DEFINER)
---      - la leen el administrador, la sucursal del pedido y el
---        dueno de esa sucursal
---      - el superadmin queda afuera, sin excepciones
---
---  1) Helper get_user_rol_exacto(): el rol real, sin el mapeo
---     de get_user_rol() (que convierte superadmin en administrador)
---  2) Tabla public.pedido_reportes_entrega con RLS
---  3) Se pasa a la tabla nueva lo que ya habia
---  4) RPC nueva: enviar_observaciones_entrega_pedido
---  5) Se borran del pedido_recepciones las columnas del reporte
---  6) Politicas del bucket: el superadmin no descarga las fotos
---     del reporte
---
---  Requiere:
---    - public.notificaciones y get_user_es_admin() (REPORTE_ENTREGA_ADMIN.sql)
---    - public.validar_fotos_extra(...)             (ARREGLAR_HELPERS_EVIDENCIA.sql)
---
---  IMPORTANTE: este script va AL FINAL de la lista. Si despues
---  se corre REPORTE_ENTREGA_SUCURSAL.sql o REPORTE_ENTREGA_ADMIN.sql,
---  la RPC vuelve a escribir el reporte en pedido_recepciones (y
---  esas columnas ya no existen, asi que falla): hay que correr
---  este script otra vez para dejar la proteccion puesta.
---
---  Ejecutar en Supabase > SQL Editor. Es seguro correrlo dos veces.
--- ============================================================
 
--- ------------------------------------------------------------
--- 1) Helper: el rol real del usuario
---    get_user_rol() devuelve 'administrador' tambien para el
---    superadmin, asi que para separar los dos hace falta el
---    nombre del rol tal cual esta en la tabla public.roles.
--- ------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.get_user_rol_exacto()
 RETURNS TEXT
 LANGUAGE sql
@@ -59,9 +15,6 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.get_user_rol_exacto() TO authenticated;
 
--- Helper del administrador: TRUE solo para el rol 'administrador'
--- (el superadmin tiene rol 'superadmin', asi que queda fuera). Se
--- define aqui para que el script no dependa del orden.
 CREATE OR REPLACE FUNCTION public.get_user_es_admin()
 RETURNS BOOLEAN
 LANGUAGE sql
@@ -81,9 +34,6 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.get_user_es_admin() TO authenticated;
 
--- ------------------------------------------------------------
--- 2) La tabla del reporte, con su RLS
--- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.pedido_reportes_entrega (
   id BIGSERIAL PRIMARY KEY,
   pedido_id INT NOT NULL UNIQUE REFERENCES public.pedidos(id) ON DELETE CASCADE,
@@ -93,23 +43,47 @@ CREATE TABLE IF NOT EXISTS public.pedido_reportes_entrega (
   fotos TEXT[] NOT NULL DEFAULT '{}',
   enviado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
   enviado_por UUID REFERENCES auth.users(id) ON DELETE SET NULL,
-  enviado_por_nombre TEXT
+  enviado_por_nombre TEXT,
+  enviado_admin_en TIMESTAMPTZ,
+  enviado_admin_por UUID REFERENCES auth.users(id) ON DELETE SET NULL
 );
+
+DO $$
+DECLARE
+  v_columna_nueva BOOLEAN;
+BEGIN
+  SELECT NOT EXISTS (
+    SELECT 1
+      FROM pg_attribute
+     WHERE attrelid = 'public.pedido_reportes_entrega'::regclass
+       AND attname = 'enviado_admin_en'
+       AND NOT attisdropped
+  ) INTO v_columna_nueva;
+
+  ALTER TABLE public.pedido_reportes_entrega
+    ADD COLUMN IF NOT EXISTS enviado_admin_en TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS enviado_admin_por UUID REFERENCES auth.users(id) ON DELETE SET NULL;
+
+  IF v_columna_nueva THEN
+    UPDATE public.pedido_reportes_entrega
+       SET enviado_admin_en = enviado_en
+     WHERE enviado_admin_en IS NULL;
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_pedido_reportes_entrega_sucursal
   ON public.pedido_reportes_entrega (sucursal_id);
 
 ALTER TABLE public.pedido_reportes_entrega ENABLE ROW LEVEL SECURITY;
 
--- Lectura: el administrador, la sucursal del pedido y el dueno de
--- esa sucursal. El superadmin no entra por ningun lado: su rol se
--- llama 'superadmin' y get_user_es_admin() solo es TRUE para
--- 'administrador'.
+-- Lectura: el administrador solo despues del reenvio del dueno; la
+-- sucursal y el dueno asignados pueden revisar el informe antes de
+-- reenviarlo. El superadmin queda excluido.
 DROP POLICY IF EXISTS reportes_entrega_leer ON public.pedido_reportes_entrega;
 CREATE POLICY reportes_entrega_leer ON public.pedido_reportes_entrega
   FOR SELECT TO authenticated
   USING (
-    public.get_user_es_admin()
+    (public.get_user_es_admin() AND enviado_admin_en IS NOT NULL)
     OR (
       public.get_user_rol_exacto() = 'sucursal'
       AND sucursal_id = public.get_user_sucursal()
@@ -126,7 +100,7 @@ GRANT SELECT ON public.pedido_reportes_entrega TO authenticated;
 GRANT USAGE, SELECT ON SEQUENCE public.pedido_reportes_entrega_id_seq TO authenticated;
 
 COMMENT ON TABLE public.pedido_reportes_entrega IS
-  'Reporte de entrega de cada pedido. Lo lee el administrador, la sucursal del pedido y el dueno de esa sucursal; el superadmin no.';
+  'La sucursal y su dueño leen el informe de entrega; el administrador solo después del reenvío del dueño. El superadmin no tiene acceso.';
 
 -- ------------------------------------------------------------
 -- 3) Lo que ya habia en pedido_recepciones pasa a la tabla nueva
@@ -182,8 +156,18 @@ SELECT p.proname,
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace
  WHERE n.nspname = 'public'
-   AND p.proname = 'enviar_observaciones_entrega_pedido'
- ORDER BY argumentos;
+   AND p.proname IN (
+     'enviar_observaciones_entrega_pedido',
+     'enviar_reporte_entrega_administrador'
+   )
+ ORDER BY p.proname, argumentos;
+
+SELECT column_name
+  FROM information_schema.columns
+ WHERE table_schema = 'public'
+   AND table_name = 'pedido_reportes_entrega'
+   AND column_name IN ('enviado_admin_en', 'enviado_admin_por')
+ ORDER BY column_name;
 
 -- Se borran TODAS las versiones de la RPC (las de 2, 3 y 4
 -- argumentos) sin importar si sus argumentos son TEXT o VARCHAR:
@@ -225,6 +209,8 @@ DECLARE
   v_fotos TEXT[];
   v_observaciones TEXT;
   v_origen_nombre TEXT;
+  v_duenos_activos INT;
+  v_reporte_existente BOOLEAN;
 BEGIN
   -- IS DISTINCT FROM y no <>: con rol NULL (usuario sin perfil o
   -- llamada sin sesion) la comparacion da NULL y el IF no se
@@ -238,8 +224,15 @@ BEGIN
   END IF;
 
   IF p_estado_producto IS NOT NULL
-     AND p_estado_producto NOT IN ('FRESCO', 'TIBIO', 'EMBALAJE', 'DETERIORO', 'OTRO') THEN
+     AND p_estado_producto NOT IN ('CONFORME', 'FRESCO', 'TIBIO', 'EMBALAJE', 'DETERIORO', 'OTRO') THEN
     RAISE EXCEPTION 'El estado del producto no es valido';
+  END IF;
+  IF p_estado_producto IS NULL THEN
+    RAISE EXCEPTION 'Indica si todo llego bien o reporta un problema';
+  END IF;
+  IF p_estado_producto <> 'CONFORME'
+     AND NULLIF(btrim(COALESCE(p_observaciones, '')), '') IS NULL THEN
+    RAISE EXCEPTION 'Describe el problema antes de enviar el reporte';
   END IF;
 
   SELECT p.estado, p.sucursal_id, r.recibido_en
@@ -259,26 +252,19 @@ BEGIN
     RAISE EXCEPTION 'El pedido debe estar entregado antes de enviar el reporte';
   END IF;
 
-  -- El reporte ya no vive en pedido_recepciones: se mira en su
-  -- propia tabla, que es la que el superadmin no puede leer.
-  IF EXISTS (
-    SELECT 1 FROM public.pedido_reportes_entrega WHERE pedido_id = p_pedido_id
-  ) THEN
-    RAISE EXCEPTION 'El reporte de este pedido ya fue enviado';
+  SELECT *
+    INTO v_reporte
+    FROM public.pedido_reportes_entrega
+   WHERE pedido_id = p_pedido_id
+   FOR UPDATE;
+  v_reporte_existente := FOUND;
+  IF v_reporte_existente AND v_reporte.enviado_admin_en IS NOT NULL THEN
+    RAISE EXCEPTION 'El dueño ya envió este reporte al administrador; no se puede modificar';
   END IF;
 
-  -- Con al menos un dato alcanza: el estado, una observacion o una foto.
-  IF p_estado_producto IS NULL
-     AND (p_observaciones IS NULL OR btrim(p_observaciones) = '')
-     AND (p_fotos IS NULL OR cardinality(p_fotos) = 0) THEN
-    RAISE EXCEPTION 'Marca el estado del pollo, escribe una observacion o adjunta una foto';
-  END IF;
-
-  -- 7 dias desde la recepcion. El reporte documenta como llego el
-  -- pollo, asi que la sucursal necesita margen para revisarlo.
-  v_limite := v_recibido_en + INTERVAL '7 days';
+  v_limite := v_recibido_en + INTERVAL '24 hours';
   IF now() > v_limite THEN
-    RAISE EXCEPTION 'El plazo para enviar el reporte vencio (7 dias despues de recibir el pedido)';
+    RAISE EXCEPTION 'El plazo para responder vencio (24 horas despues de recibir el pedido)';
   END IF;
 
   v_fotos := public.validar_fotos_extra(
@@ -288,35 +274,114 @@ BEGIN
 
   v_observaciones := NULLIF(btrim(COALESCE(p_observaciones, '')), '');
 
+  SELECT COUNT(DISTINCT pu.usuario_id)
+    INTO v_duenos_activos
+    FROM public.sucursal_duenos sd
+    JOIN public.duenos d ON d.id = sd.dueno_id
+    JOIN public.perfiles_usuario pu ON pu.dueno_id = sd.dueno_id
+    JOIN public.roles rol ON rol.id = pu.rol_id
+   WHERE sd.sucursal_id = v_sucursal_id
+     AND d.activo IS TRUE
+     AND rol.nombre = 'dueno'
+     AND pu.activo IS NOT FALSE
+     AND pu.usuario_id IS NOT NULL;
+
+  IF v_duenos_activos = 0 THEN
+    RAISE EXCEPTION 'No hay un dueño activo asignado a esta sucursal para recibir el informe.';
+  END IF;
+
   SELECT pu.nombre_completo INTO v_origen_nombre
     FROM public.perfiles_usuario pu
    WHERE pu.usuario_id = auth.uid();
 
-  INSERT INTO public.pedido_reportes_entrega (
-    pedido_id, sucursal_id, observaciones, estado_producto, fotos,
-    enviado_en, enviado_por, enviado_por_nombre
-  )
-  VALUES (
-    p_pedido_id, v_sucursal_id, v_observaciones, p_estado_producto, v_fotos,
-    now(), auth.uid(), v_origen_nombre
-  )
-  RETURNING * INTO v_reporte;
+  IF v_reporte_existente THEN
+    UPDATE public.pedido_reportes_entrega
+       SET observaciones = v_observaciones,
+           estado_producto = p_estado_producto,
+           fotos = v_fotos,
+           enviado_en = now(),
+           enviado_por = auth.uid(),
+           enviado_por_nombre = v_origen_nombre
+     WHERE pedido_id = p_pedido_id
+     RETURNING * INTO v_reporte;
+  ELSE
+    INSERT INTO public.pedido_reportes_entrega (
+      pedido_id, sucursal_id, observaciones, estado_producto, fotos,
+      enviado_en, enviado_por, enviado_por_nombre
+    )
+    VALUES (
+      p_pedido_id, v_sucursal_id, v_observaciones, p_estado_producto, v_fotos,
+      now(), auth.uid(), v_origen_nombre
+    )
+    RETURNING * INTO v_reporte;
+  END IF;
 
   SELECT s.nombre INTO v_sucursal_nombre
     FROM public.sucursales s
    WHERE s.id = v_sucursal_id;
 
-  -- El aviso va a cada administrador activo. El superadmin no entra
-  -- porque su rol se llama 'superadmin', no 'administrador'.
+  UPDATE public.notificaciones n
+     SET titulo = CASE
+           WHEN p_estado_producto = 'CONFORME'
+             THEN 'Recepción confirmada - Pedido #' || p_pedido_id
+           ELSE 'Problema de entrega pendiente - Pedido #' || p_pedido_id
+         END,
+         mensaje = CASE
+           WHEN p_estado_producto = 'CONFORME'
+             THEN 'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre')
+               || ' confirmó que todo llegó bien. Revisa la respuesta y envíala al administrador.'
+           ELSE 'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre')
+               || ' reportó un problema con el pedido. Revisa la respuesta y envíala al administrador.'
+         END || CASE
+           WHEN v_observaciones IS NOT NULL THEN ' ' || v_observaciones
+           ELSE ''
+         END,
+         sucursal_nombre = v_sucursal_nombre,
+         estado_producto = p_estado_producto,
+         observaciones_entrega = v_observaciones,
+         fotos_observaciones = v_fotos,
+         origen_usuario_id = auth.uid(),
+         origen_nombre = v_origen_nombre,
+         leido = FALSE,
+         leido_en = NULL,
+         creado_en = now()
+   WHERE n.tipo = 'REPORTE_ENTREGA_PENDIENTE_DUENO'
+     AND n.pedido_id = p_pedido_id
+     AND n.destinatario_usuario_id IN (
+       SELECT pu.usuario_id
+         FROM public.sucursal_duenos sd
+         JOIN public.duenos d ON d.id = sd.dueno_id
+         JOIN public.perfiles_usuario pu ON pu.dueno_id = sd.dueno_id
+         JOIN public.roles r ON r.id = pu.rol_id
+        WHERE sd.sucursal_id = v_sucursal_id
+          AND d.activo IS TRUE
+          AND r.nombre = 'dueno'
+          AND pu.activo IS NOT FALSE
+          AND pu.usuario_id IS NOT NULL
+     );
+
   INSERT INTO public.notificaciones (
     tipo, titulo, mensaje, pedido_id, sucursal_id, sucursal_nombre,
     estado_producto, observaciones_entrega, fotos_observaciones,
     origen_usuario_id, origen_nombre, destinatario_usuario_id
   )
   SELECT
-    'REPORTE_ENTREGA',
-    'Reporte de entrega - Pedido #' || p_pedido_id,
-    'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre') || ' reportó en qué estado recibió el pollo.',
+    'REPORTE_ENTREGA_PENDIENTE_DUENO',
+    CASE
+      WHEN p_estado_producto = 'CONFORME'
+        THEN 'Recepción confirmada - Pedido #' || p_pedido_id
+      ELSE 'Problema de entrega pendiente - Pedido #' || p_pedido_id
+    END,
+    CASE
+      WHEN p_estado_producto = 'CONFORME'
+        THEN 'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre')
+          || ' confirmó que todo llegó bien. Revisa la respuesta y envíala al administrador.'
+      ELSE 'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre')
+          || ' reportó un problema con el pedido. Revisa la respuesta y envíala al administrador.'
+    END || CASE
+      WHEN v_observaciones IS NOT NULL THEN ' ' || v_observaciones
+      ELSE ''
+    END,
     p_pedido_id,
     v_sucursal_id,
     v_sucursal_nombre,
@@ -326,25 +391,144 @@ BEGIN
     auth.uid(),
     v_origen_nombre,
     pu.usuario_id
+  FROM public.sucursal_duenos sd
+  JOIN public.duenos d ON d.id = sd.dueno_id
+  JOIN public.perfiles_usuario pu ON pu.dueno_id = sd.dueno_id
+  JOIN public.roles r ON r.id = pu.rol_id
+ WHERE sd.sucursal_id = v_sucursal_id
+   AND d.activo IS TRUE
+   AND r.nombre = 'dueno'
+   AND pu.activo IS NOT FALSE
+   AND pu.usuario_id IS NOT NULL
+   AND NOT EXISTS (
+     SELECT 1
+       FROM public.notificaciones n
+      WHERE n.tipo = 'REPORTE_ENTREGA_PENDIENTE_DUENO'
+        AND n.pedido_id = p_pedido_id
+        AND n.destinatario_usuario_id = pu.usuario_id
+   );
+
+  RETURN v_reporte;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.enviar_observaciones_entrega_pedido(
+  INT, TEXT, TEXT, TEXT[]
+) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.enviar_observaciones_entrega_pedido(
+  INT, TEXT, TEXT, TEXT[]
+) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.enviar_reporte_entrega_administrador(
+  p_pedido_id INT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_reporte public.pedido_reportes_entrega;
+  v_sucursal_nombre TEXT;
+  v_dueno_nombre TEXT;
+  v_admins_activos INT;
+  v_notificaciones INT;
+BEGIN
+  IF auth.uid() IS NULL OR public.get_user_es_dueno() IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'Solo un dueño activo puede enviar el informe al administrador.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT *
+    INTO v_reporte
+    FROM public.pedido_reportes_entrega
+   WHERE pedido_id = p_pedido_id
+   FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'No se encontró el informe de entrega.';
+  END IF;
+
+  IF v_reporte.sucursal_id IS NULL
+     OR NOT (v_reporte.sucursal_id = ANY(public.get_user_sucursales_dueno())) THEN
+    RAISE EXCEPTION 'Solo puedes enviar informes de tus sucursales asignadas.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF v_reporte.enviado_admin_en IS NOT NULL THEN
+    RAISE EXCEPTION 'Este informe ya fue enviado al administrador.';
+  END IF;
+
+  SELECT COUNT(DISTINCT pu.usuario_id)
+    INTO v_admins_activos
+    FROM public.perfiles_usuario pu
+    JOIN public.roles r ON r.id = pu.rol_id
+   WHERE r.nombre = 'administrador'
+     AND pu.activo IS NOT FALSE
+     AND pu.usuario_id IS NOT NULL;
+
+  IF v_admins_activos = 0 THEN
+    RAISE EXCEPTION 'No hay un administrador activo para recibir el informe.';
+  END IF;
+
+  SELECT nombre INTO v_sucursal_nombre
+    FROM public.sucursales
+   WHERE id = v_reporte.sucursal_id;
+
+  SELECT nombre_completo INTO v_dueno_nombre
+    FROM public.perfiles_usuario
+   WHERE usuario_id = auth.uid();
+
+  UPDATE public.pedido_reportes_entrega
+     SET enviado_admin_en = now(),
+         enviado_admin_por = auth.uid()
+   WHERE id = v_reporte.id;
+
+  INSERT INTO public.notificaciones (
+    tipo, titulo, mensaje, pedido_id, sucursal_id, sucursal_nombre,
+    estado_producto, observaciones_entrega, fotos_observaciones,
+    origen_usuario_id, origen_nombre, destinatario_usuario_id
+  )
+  SELECT
+    'REPORTE_ENTREGA',
+    'Informe de entrega - Pedido #' || p_pedido_id,
+    'El dueño de ' || COALESCE(v_sucursal_nombre, 'la sucursal')
+      || ' envió a revisión del administrador el informe de calidad.'
+      || CASE
+           WHEN v_reporte.observaciones IS NOT NULL
+             THEN ' Observación: ' || v_reporte.observaciones
+           ELSE ''
+         END,
+    p_pedido_id,
+    v_reporte.sucursal_id,
+    v_sucursal_nombre,
+    v_reporte.estado_producto,
+    v_reporte.observaciones,
+    v_reporte.fotos,
+    auth.uid(),
+    v_dueno_nombre,
+    pu.usuario_id
   FROM public.perfiles_usuario pu
   JOIN public.roles r ON r.id = pu.rol_id
  WHERE r.nombre = 'administrador'
    AND pu.activo IS NOT FALSE
    AND pu.usuario_id IS NOT NULL;
 
-  RETURN v_reporte;
+  GET DIAGNOSTICS v_notificaciones = ROW_COUNT;
+  IF v_notificaciones = 0 THEN
+    RAISE EXCEPTION 'No se pudo notificar a ningún administrador.';
+  END IF;
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.enviar_observaciones_entrega_pedido(
-  INT, TEXT, TEXT, TEXT[]
-) TO authenticated;
+REVOKE ALL ON FUNCTION public.enviar_reporte_entrega_administrador(INT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.enviar_reporte_entrega_administrador(INT) TO authenticated;
 
 -- ------------------------------------------------------------
 -- 5) Las columnas del reporte salen de pedido_recepciones
 --    Ahora que el reporte esta en su propia tabla, estas columnas
---    soloarian de callejon: sin ellas el superadmin deja de tener
---    algo que leer en esa tabla.
+--    ya no se requieren; sin ellas el superadmin deja de tener
+--    acceso a este reporte desde esa tabla.
 -- ------------------------------------------------------------
 ALTER TABLE public.pedido_recepciones
   DROP COLUMN IF EXISTS observaciones_entrega,
@@ -355,18 +539,42 @@ ALTER TABLE public.pedido_recepciones
 -- ------------------------------------------------------------
 -- 6) Politicas del bucket 'evidencias'
 --    Las fotos del reporte viven en 'pedido-<id>/observaciones/'.
---    El superadmin sigue viendo la evidencia operativa, pero de
---    ahi no: esas fotos son del administrador.
+--    Sucursal y dueno solo ven fotos de sus sucursales; el administrador
+--    las ve despues del reenvio. Ningun otro rol puede leerlas.
 -- ------------------------------------------------------------
 DROP POLICY IF EXISTS evidencias_ver ON storage.objects;
 CREATE POLICY evidencias_ver ON storage.objects
   FOR SELECT TO authenticated
   USING (
     bucket_id = 'evidencias'
-    AND public.get_user_rol_exacto() IN ('administrador', 'operador_planta', 'despachador', 'sucursal')
     AND (
-      public.get_user_rol_exacto() <> 'superadmin'
-      OR storage.objects.name NOT LIKE '%/observaciones/%'
+      (
+        public.get_user_rol_exacto() IN ('administrador', 'operador_planta', 'despachador', 'sucursal')
+        AND storage.objects.name NOT LIKE '%/observaciones/%'
+      )
+      OR EXISTS (
+        SELECT 1
+          FROM public.pedido_reportes_entrega r
+         WHERE r.pedido_id = NULLIF(
+           substring(storage.objects.name FROM '^pedido-([0-9]+)/observaciones/'),
+           ''
+         )::INT
+           AND (
+             (
+               public.get_user_rol_exacto() = 'sucursal'
+               AND r.sucursal_id = public.get_user_sucursal()
+             )
+             OR (
+               public.get_user_rol_exacto() = 'dueno'
+               AND public.get_user_es_dueno()
+               AND r.sucursal_id = ANY(public.get_user_sucursales_dueno())
+             )
+             OR (
+               public.get_user_es_admin()
+               AND r.enviado_admin_en IS NOT NULL
+             )
+           )
+      )
     )
   );
 
@@ -376,18 +584,12 @@ CREATE POLICY evidencias_administrar ON storage.objects
   USING (
     bucket_id = 'evidencias'
     AND public.get_user_rol_exacto() IN ('administrador', 'operador_planta', 'despachador', 'sucursal', 'superadmin')
-    AND (
-      public.get_user_rol_exacto() <> 'superadmin'
-      OR storage.objects.name NOT LIKE '%/observaciones/%'
-    )
+    AND storage.objects.name NOT LIKE '%/observaciones/%'
   )
   WITH CHECK (
     bucket_id = 'evidencias'
     AND public.get_user_rol_exacto() IN ('administrador', 'operador_planta', 'despachador', 'sucursal', 'superadmin')
-    AND (
-      public.get_user_rol_exacto() <> 'superadmin'
-      OR storage.objects.name NOT LIKE '%/observaciones/%'
-    )
+    AND storage.objects.name NOT LIKE '%/observaciones/%'
   );
 
 DROP POLICY IF EXISTS evidencias_subir ON storage.objects;
@@ -402,10 +604,10 @@ NOTIFY pgrst, 'reload schema';
 
 -- ------------------------------------------------------------
 -- Verificacion
---   - debe quedar UNA sola version de la RPC, la de 4 argumentos,
---     y tiene que frenar por rol
+--   - debe quedar una RPC de reporte y una de reenvio del dueño
 --   - las columnas del reporte ya no pueden existir en
 --     pedido_recepciones (la consulta tiene que devolver 0 filas)
+--   - deben quedar las dos columnas de seguimiento del reenvio
 -- ------------------------------------------------------------
 SELECT p.proname,
        pg_get_function_identity_arguments(p.oid) AS argumentos,
@@ -413,8 +615,17 @@ SELECT p.proname,
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace
  WHERE n.nspname = 'public'
-   AND p.proname = 'enviar_observaciones_entrega_pedido'
- ORDER BY argumentos;
+   AND p.proname IN (
+     'enviar_observaciones_entrega_pedido',
+     'enviar_reporte_entrega_administrador'
+   )
+ ORDER BY p.proname, argumentos;
+
+SELECT count(*) AS columnas_de_reenvio
+  FROM information_schema.columns
+ WHERE table_schema = 'public'
+   AND table_name = 'pedido_reportes_entrega'
+   AND column_name IN ('enviado_admin_en', 'enviado_admin_por');
 
 SELECT count(*) AS columnas_del_reporte_que_quedan
   FROM information_schema.columns

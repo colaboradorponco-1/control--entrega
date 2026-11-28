@@ -1,34 +1,4 @@
--- ============================================================
---  AVISOS DE CALIDAD DE LAS SUCURSALES
--- ------------------------------------------------------------
---  El administrador tiene que enterarse de dos cosas:
---
---    1) Cuando la sucursal recibe el pedido con FALTANTES.
---       Antes ese dato se quedaba en la sucursal y el admin
---       no se enteraba de la perdida de mercaderia.
---    2) El reporte de entrega con el estado del pollo (ya
---       existe, en REPORTE_ENTREGA_ADMIN.sql).
---
---  Este archivo:
---    1) Agrega las columnas de calidad a public.notificaciones
---    2) Vuelve a crear confirmar_recepcion_pedido con la misma
---       firma (9 parametros) pero ademas deja el aviso cuando
---       hay faltantes o unidades de mas
---
---  El aviso lo reciben solo los usuarios con rol 'administrador'.
---  El superadmin queda fuera (ver REPORTE_ENTREGA_ADMIN.sql).
---
---  Requiere:
---    - public.verificar_archivo(...)      (ARREGLAR_HELPERS_EVIDENCIA.sql)
---    - public.validar_fotos_extra(...)    (ARREGLAR_HELPERS_EVIDENCIA.sql)
---    - tabla public.notificaciones        (REPORTE_ENTREGA_ADMIN.sql)
---
---  Ejecutar en Supabase > SQL Editor. Es seguro correrlo dos veces.
--- ============================================================
 
--- ------------------------------------------------------------
--- 1) Columnas de calidad en los avisos
--- ------------------------------------------------------------
 ALTER TABLE public.notificaciones
   ADD COLUMN IF NOT EXISTS unidades_pedidas INT,
   ADD COLUMN IF NOT EXISTS unidades_recibidas INT,
@@ -89,7 +59,6 @@ DECLARE
   v_origen_nombre    TEXT;
   v_faltantes_n      INT;
   v_sobran_n         INT;
-  v_hay_que_avisar   BOOLEAN := FALSE;
 BEGIN
   SELECT p.sucursal_id, p.unidades, p.estado
     INTO v_pedido_sucursal, v_pedido_unidades, v_pedido_estado
@@ -173,65 +142,76 @@ BEGIN
   UPDATE public.pedidos SET estado = 'ENTREGADO' WHERE id = p_pedido_id;
 
   -- ------------------------------------------------------------
-  -- Aviso al administrador: solo si hay faltantes o unidades de
-  -- mas. Una recepcion completa no genera ruido.
-  -- ------------------------------------------------------------
+  -- Enviar el comprobante de cada recepción, completa o con faltantes,
+  -- a administración, superadministración y dueños asignados.
   v_faltantes_n := GREATEST(v_pedido_unidades - p_unidades_recibidas, 0);
   v_sobran_n := GREATEST(p_unidades_recibidas - v_pedido_unidades, 0);
-  v_hay_que_avisar := v_faltantes_n > 0 OR v_sobran_n > 0;
 
-  IF v_hay_que_avisar THEN
-    SELECT s.nombre INTO v_sucursal_nombre
-      FROM public.sucursales s
-     WHERE s.id = v_pedido_sucursal;
+  SELECT s.nombre INTO v_sucursal_nombre
+    FROM public.sucursales s
+   WHERE s.id = v_pedido_sucursal;
 
-    SELECT pu.nombre_completo INTO v_origen_nombre
-      FROM public.perfiles_usuario pu
-     WHERE pu.usuario_id = auth.uid();
-
-    INSERT INTO public.notificaciones (
-      tipo, titulo, mensaje, pedido_id, sucursal_id, sucursal_nombre,
-      unidades_pedidas, unidades_recibidas, faltantes,
-      recibido_por, observaciones_recepcion,
-      foto_url, firma_url, fotos_extra,
-      origen_usuario_id, origen_nombre, destinatario_usuario_id
-    )
-    SELECT
-      'RECEPCION_FALTANTES',
-      CASE
-        WHEN v_faltantes_n > 0
-          THEN 'Faltantes en el pedido #' || p_pedido_id
-        ELSE 'Unidades de mas en el pedido #' || p_pedido_id
-      END,
-      CASE
-        WHEN v_faltantes_n > 0
-          THEN 'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre')
-               || ' recibio ' || p_unidades_recibidas || ' de ' || v_pedido_unidades
-               || ' unidades: faltan ' || v_faltantes_n || '.'
-        ELSE 'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre')
-             || ' recibio ' || p_unidades_recibidas || ' unidades de las '
-             || v_pedido_unidades || ' pedidas: sobran ' || v_sobran_n || '.'
-      END,
-      p_pedido_id,
-      v_pedido_sucursal,
-      v_sucursal_nombre,
-      v_pedido_unidades,
-      p_unidades_recibidas,
-      v_faltantes_n,
-      NULLIF(btrim(COALESCE(p_recibido_por, '')), ''),
-      NULLIF(btrim(COALESCE(p_observaciones, '')), ''),
-      p_foto_url,
-      p_firma_url,
-      v_fotos,
-      auth.uid(),
-      v_origen_nombre,
-      pu.usuario_id
+  SELECT pu.nombre_completo INTO v_origen_nombre
     FROM public.perfiles_usuario pu
-    JOIN public.roles r ON r.id = pu.rol_id
-    WHERE r.nombre = 'administrador'
-      AND pu.activo IS NOT FALSE
-      AND pu.usuario_id IS NOT NULL;
-  END IF;
+   WHERE pu.usuario_id = auth.uid();
+
+  INSERT INTO public.notificaciones (
+    tipo, titulo, mensaje, pedido_id, sucursal_id, sucursal_nombre,
+    unidades_pedidas, unidades_recibidas, faltantes,
+    recibido_por, observaciones_recepcion,
+    foto_url, firma_url, fotos_extra,
+    origen_usuario_id, origen_nombre, destinatario_usuario_id
+  )
+  SELECT
+    CASE WHEN v_faltantes_n > 0 THEN 'RECEPCION_FALTANTES' ELSE 'RECEPCION_PEDIDO' END,
+    CASE
+      WHEN v_faltantes_n > 0 THEN 'Faltantes en el pedido #' || p_pedido_id
+      ELSE 'Pedido #' || p_pedido_id || ' recibido'
+    END,
+    CASE
+      WHEN v_faltantes_n > 0
+        THEN 'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre')
+             || ' recibió ' || p_unidades_recibidas || ' de ' || v_pedido_unidades
+             || ' unidades: faltan ' || v_faltantes_n || '.'
+      WHEN v_sobran_n > 0
+        THEN 'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre')
+             || ' recibió ' || p_unidades_recibidas || ' unidades de las '
+             || v_pedido_unidades || ' pedidas: sobran ' || v_sobran_n || '.'
+      ELSE 'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre')
+           || ' recibió correctamente las ' || p_unidades_recibidas
+           || ' unidades del pedido.'
+    END,
+    p_pedido_id,
+    v_pedido_sucursal,
+    v_sucursal_nombre,
+    v_pedido_unidades,
+    p_unidades_recibidas,
+    v_faltantes_n,
+    NULLIF(btrim(COALESCE(p_recibido_por, '')), ''),
+    NULLIF(btrim(COALESCE(p_observaciones, '')), ''),
+    p_foto_url,
+    p_firma_url,
+    v_fotos,
+    auth.uid(),
+    v_origen_nombre,
+    destinatario.usuario_id
+  FROM (
+    SELECT pu.usuario_id
+      FROM public.perfiles_usuario pu
+      JOIN public.roles r ON r.id = pu.rol_id
+     WHERE r.nombre IN ('administrador', 'superadmin', 'superadministrador')
+       AND pu.activo IS NOT FALSE
+       AND pu.usuario_id IS NOT NULL
+    UNION
+    SELECT pu.usuario_id
+      FROM public.sucursal_duenos sd
+      JOIN public.perfiles_usuario pu ON pu.dueno_id = sd.dueno_id
+      JOIN public.roles r ON r.id = pu.rol_id
+     WHERE sd.sucursal_id = v_pedido_sucursal
+       AND r.nombre = 'dueno'
+       AND pu.activo IS NOT FALSE
+       AND pu.usuario_id IS NOT NULL
+  ) AS destinatario;
 
   RETURN (SELECT r FROM public.pedido_recepciones r WHERE r.id = v_id_recepcion);
 END;

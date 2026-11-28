@@ -8,6 +8,8 @@ const CAMPOS_PEDIDO_BASE = `
   fecha,
   unidades,
   estado,
+  llegada_estimada_en,
+  preparacion_estimada_hasta,
   observaciones,
   creado_en,
   actualizado_en,
@@ -17,25 +19,7 @@ const CAMPOS_PEDIDO_BASE = `
 const CAMPOS_PEDIDO_SIN_EVIDENCIA = `
   ${CAMPOS_PEDIDO_BASE},
   kilos_despachados,
-  motivo_rechazo,
-  archivado,
-  archivado_en
-`;
-
-const CAMPOS_PEDIDO_SIN_ARCHIVO = `
-  ${CAMPOS_PEDIDO_BASE},
-  kilos_despachados,
-  motivo_rechazo,
-  pedido_recepciones (
-    unidades_recibidas,
-    faltantes,
-    observaciones,
-    recibido_por_nombre,
-    recibido_en,
-    foto_url,
-    firma_url,
-    fotos_extra
-  )
+  motivo_rechazo
 `;
 
 const CAMPOS_PEDIDO_COMPLETO = `
@@ -43,8 +27,6 @@ const CAMPOS_PEDIDO_COMPLETO = `
   kilos_despachados,
   motivo_rechazo,
   emergencia,
-  archivado,
-  archivado_en,
   pedido_recepciones (
     unidades_recibidas,
     faltantes,
@@ -61,8 +43,6 @@ const CAMPOS_PEDIDO_SIN_EMERGENCIA = `
   ${CAMPOS_PEDIDO_BASE},
   kilos_despachados,
   motivo_rechazo,
-  archivado,
-  archivado_en,
   pedido_recepciones (
     unidades_recibidas,
     faltantes,
@@ -77,12 +57,23 @@ const CAMPOS_PEDIDO_SIN_EMERGENCIA = `
 
 export const pedidosRepository = {
   async listarParaAdministrador({ estado } = {}) {
+    const campos = 'id, sucursal_id, fecha, unidades, estado, llegada_estimada_en, preparacion_estimada_hasta, observaciones, creado_en, sucursales(nombre, sector)';
     let query = supabase
       .from('pedidos')
-      .select('id, sucursal_id, fecha, unidades, estado, observaciones, creado_en, sucursales(nombre, sector)')
+      .select(campos)
       .order('creado_en', { ascending: false });
     if (estado && estado !== 'TODOS') query = query.eq('estado', estado);
-    const { data, error } = await query;
+    let { data, error } = await query;
+    if (error && esColumnaFaltante(error.message)) {
+      let consultaAnterior = supabase
+        .from('pedidos')
+        .select(campos.replace('llegada_estimada_en, ', '').replace('preparacion_estimada_hasta, ', ''))
+        .order('creado_en', { ascending: false });
+      if (estado && estado !== 'TODOS') consultaAnterior = consultaAnterior.eq('estado', estado);
+      const resultadoAnterior = await consultaAnterior;
+      data = resultadoAnterior.data;
+      error = resultadoAnterior.error;
+    }
     if (error) throw error;
     return data || [];
   },
@@ -115,39 +106,44 @@ export const pedidosRepository = {
     if (error) throw error;
   },
   async listar({ estados } = {}) {
-    const consultar = async (campos) => {
-      let query = supabase.from('pedidos').select(campos).order('creado_en', { ascending: false });
+    const consultar = async (campos, incluirEstimaciones = true) => {
+      const seleccion = incluirEstimaciones
+        ? campos
+        : campos
+          .replace('llegada_estimada_en,', '')
+          .replace('preparacion_estimada_hasta,', '');
+      let query = supabase.from('pedidos').select(seleccion).order('creado_en', { ascending: false });
       if (estados?.length) query = query.in('estado', estados);
       return query;
     };
 
     // Si la base todavia no tiene las columnas nuevas se reintenta
     // sin ellas, para que la pantalla no quede en blanco mientras se
-    // corren los SQL de emergencia, archivado o reportes.
+    // corren los SQL de emergencia o reportes.
     let { data, error } = await consultar(CAMPOS_PEDIDO_COMPLETO);
     if (error && esColumnaFaltante(error.message)) {
-      const sinEmergencia = await consultar(CAMPOS_PEDIDO_SIN_EMERGENCIA);
+      const sinEstimaciones = await consultar(CAMPOS_PEDIDO_COMPLETO, false);
+      if (!sinEstimaciones.error) {
+        data = sinEstimaciones.data;
+        error = null;
+      }
+    }
+    if (error && esColumnaFaltante(error.message)) {
+      const sinEmergencia = await consultar(CAMPOS_PEDIDO_SIN_EMERGENCIA, false);
       if (!sinEmergencia.error) {
         data = sinEmergencia.data;
         error = null;
       }
     }
     if (error && esColumnaFaltante(error.message)) {
-      const sinArchivo = await consultar(CAMPOS_PEDIDO_SIN_ARCHIVO);
-      if (!sinArchivo.error) {
-        data = sinArchivo.data;
-        error = null;
-      }
-    }
-    if (error && esColumnaFaltante(error.message)) {
-      const sinEvidencia = await consultar(CAMPOS_PEDIDO_SIN_EVIDENCIA);
+      const sinEvidencia = await consultar(CAMPOS_PEDIDO_SIN_EVIDENCIA, false);
       if (!sinEvidencia.error) {
         data = sinEvidencia.data;
         error = null;
       }
     }
     if (error && esColumnaFaltante(error.message)) {
-      const base = await consultar(CAMPOS_PEDIDO_BASE);
+      const base = await consultar(CAMPOS_PEDIDO_BASE, false);
       if (!base.error) {
         data = base.data;
         error = null;
@@ -179,10 +175,23 @@ export const pedidosRepository = {
     // El reporte de entrega vive en su propia tabla y tiene RLS: el
     // superadministrador no lo ve aunque pida el pedido. Si el SQL todavia no
     // se corrio, la lista sigue funcionando sin el reporte.
-    const { data: reportes } = await supabase
+    let { data: reportes, error: errorReportes } = await supabase
       .from('pedido_reportes_entrega')
-      .select('pedido_id, observaciones, estado_producto, fotos, enviado_en')
+      .select('pedido_id, observaciones, estado_producto, fotos, enviado_en, enviado_admin_en')
       .in('pedido_id', pedidos.map((pedido) => pedido.id));
+    let estadoReenvioDisponible = true;
+    if (errorReportes && esColumnaFaltante(errorReportes.message)) {
+      const resultadoAnterior = await supabase
+        .from('pedido_reportes_entrega')
+        .select('pedido_id, observaciones, estado_producto, fotos, enviado_en')
+        .in('pedido_id', pedidos.map((pedido) => pedido.id));
+      reportes = resultadoAnterior.data;
+      errorReportes = resultadoAnterior.error;
+      estadoReenvioDisponible = false;
+    }
+    if (errorReportes) {
+      throw new Error(`No se pudieron cargar las observaciones de entrega: ${errorReportes.message}`);
+    }
 
     const reportesPorPedido = new Map();
     for (const reporte of reportes || []) {
@@ -191,11 +200,17 @@ export const pedidosRepository = {
         estado_producto: reporte.estado_producto,
         fotos_observaciones: reporte.fotos || [],
         observaciones_entrega_en: reporte.enviado_en,
+        enviado_admin_en: estadoReenvioDisponible ? reporte.enviado_admin_en : reporte.enviado_en,
       });
     }
 
     return pedidos.map((pedido) => ({
       ...pedido,
+      pedido_recepciones: Array.isArray(pedido.pedido_recepciones)
+        ? pedido.pedido_recepciones
+        : pedido.pedido_recepciones
+          ? [pedido.pedido_recepciones]
+          : [],
       historial_estado: historialPorPedido.get(pedido.id) || [],
       reporte_entrega: reportesPorPedido.get(pedido.id) || null,
     }));
@@ -210,6 +225,33 @@ export const pedidosRepository = {
       unidades_disponibles: 0,
       kilos_stock: 0,
     };
+  },
+
+  async inventarioAvicolaEstaIniciado() {
+    const { data, error } = await supabase
+      .from('inventario_avicola_config')
+      .select('id')
+      .eq('id', 1)
+      .maybeSingle();
+    if (error) throw error;
+    return Boolean(data);
+  },
+
+  async listarInventarioPorAvicola({ desde, hasta }) {
+    const { data, error } = await supabase.rpc('listar_inventario_por_avicola', {
+      p_desde: desde,
+      p_hasta: hasta,
+    });
+    if (error) throw error;
+    return data || [];
+  },
+
+  async iniciarInventarioPorAvicola({ fechaInicio, saldos }) {
+    const { error } = await supabase.rpc('iniciar_inventario_por_avicola', {
+      p_fecha_inicio: fechaInicio,
+      p_saldos: saldos,
+    });
+    if (error) throw error;
   },
 
   async listarSucursalesParaPedidoDueno() {
@@ -260,6 +302,13 @@ export const pedidosRepository = {
     return data;
   },
 
+  async enviarReporteEntregaAlAdministrador(pedidoId) {
+    const { error } = await supabase.rpc('enviar_reporte_entrega_administrador', {
+      p_pedido_id: pedidoId,
+    });
+    if (error) throw error;
+  },
+
   async rechazar(pedidoId, motivo) {
     const { data, error } = await supabase.rpc('rechazar_pedido', {
       p_pedido_id: pedidoId,
@@ -289,12 +338,12 @@ export const pedidosRepository = {
   },
 
   // Registrar la salida del pollo hacia la sucursal.
-  // Peso, precio, con quien va, foto y firma: si falta algo, la
-  // base no deja cerrar la carga.
+  // Peso, con quien va, foto y firma: si falta algo, la base no deja cerrar la carga.
   async despachar(pedidoId, datos) {
     const {
-      unidades, kilos, precio_por_kilo, transportista,
+      unidades, kilos, transportista,
       entregado_por, observaciones, foto, firma, fotosExtra, ubicacion,
+      tiempoEstimadoMinutos, asignaciones,
     } = datos;
 
     const rutas = await evidenciasRepository.subirVarias({
@@ -304,11 +353,11 @@ export const pedidosRepository = {
 
     const rutasExtra = await evidenciasRepository.subirFotosExtra(fotosExtra, `pedido-${pedidoId}`);
 
-    const { data, error } = await supabase.rpc('despachar_pedido', {
+    const { data, error } = await supabase.rpc('despachar_pedido_con_avicolas', {
       p_pedido_id: pedidoId,
       p_unidades: Number(unidades),
       p_kilos: Number(kilos),
-      p_precio_por_kilo: Number(precio_por_kilo),
+      p_precio_por_kilo: null,
       p_transportista: transportista?.trim() || null,
       p_foto_url: rutas.foto ?? null,
       p_firma_url: rutas.firma ?? null,
@@ -317,6 +366,8 @@ export const pedidosRepository = {
       p_fotos_extra: rutasExtra,
       p_latitude: ubicacion?.lat ?? null,
       p_longitud: ubicacion?.longitude ?? null,
+      p_tiempo_estimado_minutos: Number(tiempoEstimadoMinutos),
+      p_asignaciones: asignaciones,
     });
 
     if (error) throw error;
@@ -336,9 +387,28 @@ export const pedidosRepository = {
     return data;
   },
 
-  // Cancelar un pedido
-  async cancelar(id) {
-    return this.actualizarEstado(id, 'CANCELADO');
+  async actualizarTiempoPreparacion(pedidoId, tiempoEstimadoMinutos) {
+    const { error } = await supabase.rpc('actualizar_tiempo_preparacion_pedido', {
+      p_pedido_id: pedidoId,
+      p_tiempo_estimado_minutos: tiempoEstimadoMinutos,
+    });
+    if (error) throw error;
+  },
+
+  // Solo el dueño puede cancelar un pedido pendiente de una sucursal asignada.
+  async cancelar(id, motivo) {
+    const { error } = await supabase.rpc('cancelar_pedido', {
+      p_pedido_id: id,
+      p_motivo: motivo,
+    });
+    if (error) throw error;
+  },
+
+  async cancelarEmergenciaSucursal(pedidoId) {
+    const { error } = await supabase.rpc('cancelar_emergencia_sucursal', {
+      p_pedido_id: pedidoId,
+    });
+    if (error) throw error;
   },
 
   // Recibir el pedido dejando comprobante: quien recibio, cuantas
@@ -375,38 +445,6 @@ export const pedidosRepository = {
 
     if (error) throw error;
     return data;
-  },
-
-  // Archivar quita el pedido del historial sin borrarlo. Con
-  // archivado=false vuelve al historial. Guarda quien lo archivo
-  // (archivado_por) para tener auditoria.
-  async archivar(pedidoId, archivado = true) {
-    const { data: sesion } = await supabase.auth.getUser();
-    const { data, error } = await supabase
-      .from('pedidos')
-      .update({
-        archivado,
-        archivado_en: archivado ? new Date().toISOString() : null,
-        archivado_por: archivado ? (sesion?.user?.id ?? null) : null,
-      })
-      .eq('id', pedidoId)
-      .select('id, archivado, archivado_en, archivado_por')
-      .single();
-
-    if (error) throw error;
-    return data;
-  },
-
-  // Borrar definitivamente un pedido archivado. La base solo deja
-  // borrar los que estan archivados (ver ARCHIVAR_PEDIDOS_SUCURSAL.sql).
-  async eliminarArchivado(pedidoId) {
-    const { error } = await supabase
-      .from('pedidos')
-      .delete()
-      .eq('id', pedidoId)
-      .eq('archivado', true);
-
-    if (error) throw error;
   },
 
   // Ver la foto o la firma. Los archivos son privados, asi que

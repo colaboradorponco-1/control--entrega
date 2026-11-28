@@ -89,17 +89,18 @@ AS $$
 DECLARE
   v_rol TEXT := public.get_user_rol();
   v_sucursal_id BIGINT;
+  v_cerrado_en TIMESTAMPTZ;
 BEGIN
   IF p_archivado IS NULL THEN
     RAISE EXCEPTION 'Indica si se archiva o restaura el inventario.';
   END IF;
-  IF COALESCE(v_rol, '') NOT IN ('administrador', 'superadministrador', 'dueno') THEN
+  IF COALESCE(v_rol, '') NOT IN ('administrador', 'superadministrador', 'sucursal') THEN
     RAISE EXCEPTION 'No tienes permiso para archivar inventarios.'
       USING ERRCODE = '42501';
   END IF;
 
-  SELECT i.sucursal_id
-    INTO v_sucursal_id
+  SELECT i.sucursal_id, i.cerrado_en
+    INTO v_sucursal_id, v_cerrado_en
     FROM public.inventario_sucursal i
    WHERE i.id = p_inventario_id
    FOR UPDATE;
@@ -107,15 +108,8 @@ BEGIN
     RAISE EXCEPTION 'No se encontró el inventario diario.';
   END IF;
 
-  IF v_rol = 'dueno' AND NOT EXISTS (
-    SELECT 1
-      FROM public.perfiles_usuario pu
-      JOIN public.sucursal_duenos sd
-        ON sd.dueno_id = pu.dueno_id
-       AND sd.sucursal_id = v_sucursal_id
-     WHERE pu.usuario_id = auth.uid()
-  ) THEN
-    RAISE EXCEPTION 'Solo puedes archivar inventarios de tus sucursales.'
+  IF p_archivado AND v_cerrado_en IS NULL THEN
+    RAISE EXCEPTION 'Solo puedes archivar una planilla que ya esté cerrada.'
       USING ERRCODE = '42501';
   END IF;
 
@@ -494,6 +488,7 @@ RETURNS public.inventario_sucursal
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
+
 AS $$
 DECLARE
   v_sucursal_id BIGINT;

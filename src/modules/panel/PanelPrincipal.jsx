@@ -6,8 +6,9 @@ import { authRepository } from '../../repositories/AuthRepository';
 import AvatarUsuario from '../../components/AvatarUsuario';
 import EditarPerfil from '../perfil/EditarPerfil';
 import {
-  ArrowRight, Bell, Boxes, Crown, FileSpreadsheet, FileText, LogOut, MapPin, Moon, PackageCheck, Route,
-  ShieldCheck, ShoppingCart, Sun, Truck, UserCog, Users, Warehouse, ClipboardList,
+  AlertTriangle, ArrowRight, Bell, Boxes, Crown, FileSpreadsheet, FileText, History, LayoutDashboard,
+  LogOut, MapPin, Moon, PackageCheck, Route, ShieldCheck, ShoppingCart, Store, Sun, TrendingUp,
+  Truck, UserCog, Users, Warehouse, ClipboardList,
 } from 'lucide-react';
 
 const PANELES_POR_ROL = {
@@ -16,10 +17,12 @@ const PANELES_POR_ROL = {
     responsabilidad: 'Gestiona sucursales, dueños y usuarios, consulta pedidos y reportes, administra las planillas semanales y supervisa la actividad del sistema.',
     accesos: [
       { titulo: 'Resumen administrativo', detalle: 'Indicadores, inventario y seguimiento general.', ruta: '/admin', icono: ShieldCheck },
+      { titulo: 'Recepciones de planta', detalle: 'Consulta e imprime los comprobantes de ingresos de pollo.', ruta: '/recepciones-planta', icono: Warehouse },
+      { titulo: 'Notificaciones', detalle: 'Todos tus avisos en una sola bandeja: pedidos, recepciones, reportes y revisiones.', ruta: '/notificaciones', icono: Bell },
       { titulo: 'Inventarios diarios', detalle: 'Consulta y archiva registros diarios de las sucursales.', ruta: '/inventarios-sucursales', icono: Boxes },
       { titulo: 'Planilla de ventas', detalle: 'Ventas por sucursal, inventario y costos de la semana.', ruta: '/planilla', icono: FileSpreadsheet },
       { titulo: 'Administrar usuarios', detalle: 'Gestiona todos los usuarios excepto la cuenta única de superadministrador.', ruta: '/usuarios', icono: Users },
-      { titulo: 'Ver pedidos', detalle: 'Consulta pedidos y su avance sin aprobarlos ni modificarlos.', ruta: '/sucursal', icono: ShoppingCart },
+      { titulo: 'Consultar pedidos', detalle: 'Supervisa los pedidos y su avance; no los crea, aprueba ni modifica.', ruta: '/sucursal', icono: ShoppingCart },
       { titulo: 'Sucursales', detalle: 'Crea, edita y elimina sucursales.', ruta: '/sucursales', icono: MapPin },
       { titulo: 'Rutas de reparto', detalle: 'Administra rutas, repartidores y paradas.', ruta: '/rutas', icono: Route },
       { titulo: 'Dueños', detalle: 'Administra dueños y sus sucursales.', ruta: '/duenos', icono: Crown },
@@ -34,9 +37,10 @@ const PANELES_POR_ROL = {
     responsabilidad: 'Administra la operación general, aprueba pedidos y gestiona sucursales, dueños y usuarios operativos.',
     accesos: [
       { titulo: 'Resumen administrativo', detalle: 'Indicadores, inventario y seguimiento general.', ruta: '/admin', icono: ShieldCheck },
+      { titulo: 'Recepciones de planta', detalle: 'Consulta e imprime los comprobantes de ingresos de pollo.', ruta: '/recepciones-planta', icono: Warehouse },
       { titulo: 'Inventarios diarios', detalle: 'Consulta y archiva registros diarios de las sucursales.', ruta: '/inventarios-sucursales', icono: Boxes },
-      { titulo: 'Bandeja de avisos', detalle: 'Reportes de entrega y faltantes de las sucursales.', ruta: '/avisos', icono: Bell },
-      { titulo: 'Pedidos', detalle: 'Consulta y aprueba solicitudes de las sucursales.', ruta: '/sucursal', icono: ShoppingCart },
+      { titulo: 'Notificaciones', detalle: 'Todos tus avisos en una sola bandeja: pedidos, recepciones, reportes y revisiones.', ruta: '/notificaciones', icono: Bell },
+      { titulo: 'Aprobar pedidos', detalle: 'Revisa y aprueba solicitudes de las sucursales; no crea pedidos.', ruta: '/sucursal', icono: ShoppingCart },
       { titulo: 'Usuarios', detalle: 'Gestiona usuarios operativos y de sucursal.', ruta: '/usuarios', icono: Users },
       { titulo: 'Sucursales', detalle: 'Consulta y organiza sucursales.', ruta: '/sucursales', icono: MapPin },
       { titulo: 'Dueños', detalle: 'Administra dueños y sus sucursales.', ruta: '/duenos', icono: Crown },
@@ -58,21 +62,33 @@ const PANELES_POR_ROL = {
     responsabilidad: 'Revisa los pedidos listos asignados, los recoge y comparte el seguimiento GPS durante la entrega.',
     accesos: [
       { titulo: 'Pedidos para recoger', detalle: 'Marca la recogida e inicia el seguimiento del recorrido.', ruta: '/despacho', icono: Truck },
+      { titulo: 'Notificaciones', detalle: 'Avisos de recepciones y pedidos en una sola bandeja.', ruta: '/notificaciones', icono: Bell },
+      { titulo: 'Recibos de recepción', detalle: 'Consulta e imprime los comprobantes de recepción de todas las sucursales.', ruta: '/notificaciones?filtro=recepciones', icono: FileText },
     ],
   },
   sucursal: {
     titulo: 'Panel de Sucursal',
     responsabilidad: 'Consulta el avance de los pedidos de su sucursal, confirma la recepción de las entregas y reporta novedades.',
     accesos: [
-      { titulo: 'Pedidos y entregas', detalle: 'Sigue el avance de los pedidos, confirma las recepciones y reporta novedades.', ruta: '/sucursal', icono: ShoppingCart },
+      { titulo: 'Dashboard', detalle: 'Revisa el resumen de pedidos, entregas e inventario de hoy.', ruta: '/sucursal/dashboard', icono: LayoutDashboard },
+      { titulo: 'Pedidos', detalle: 'Consulta los pedidos activos y gestiona sus recepciones.', ruta: '/sucursal', icono: ShoppingCart },
+      { titulo: 'Historial de pedidos', detalle: 'Busca pedidos entregados, cancelados o rechazados.', ruta: '/sucursal?vista=historial', icono: History },
+      { titulo: 'Entregas sin pedido', detalle: 'Registra y consulta entregas directas.', ruta: '/sucursal?vista=entregas', icono: Store },
+      { titulo: 'Inventario diario', detalle: 'Registra y consulta el inventario de pollo crudo del día.', ruta: '/sucursal?vista=inventario', icono: Boxes },
+      { titulo: 'Ventas diarias', detalle: 'Registra y consulta las ventas del día.', ruta: '/sucursal?vista=ventas', icono: TrendingUp },
+      { titulo: 'Inventario general', detalle: 'Consulta el inventario de la sucursal.', ruta: '/inventarios-sucursales', icono: Boxes },
+      { titulo: 'Notificaciones', detalle: 'Avisos de tus pedidos y recepciones en una sola bandeja.', ruta: '/notificaciones', icono: Bell },
     ],
   },
   dueno: {
     titulo: 'Panel de Dueño',
-    responsabilidad: 'Consulta sus sucursales, crea pedidos para ellas y revisa el avance; no modifica el trabajo de planta ni despacho.',
+    responsabilidad: 'Consulta el rendimiento de sus sucursales desde el dashboard y gestiona sus pedidos desde una sección independiente.',
     accesos: [
+      { titulo: 'Dashboard', detalle: 'Filtra ventas, pedidos e inventario por fecha, mes, año y sucursal.', ruta: '/dueno/dashboard', icono: LayoutDashboard },
       { titulo: 'Mis sucursales y pedidos', detalle: 'Consulta sucursales, solicita pedidos y sigue su avance.', ruta: '/mis-sucursales', icono: Crown },
-      { titulo: 'Inventarios diarios', detalle: 'Consulta y archiva registros diarios de tus sucursales.', ruta: '/inventarios-sucursales', icono: Boxes },
+      { titulo: 'Reportes de rosticero', detalle: 'Consulta los reportes detallados de tus sucursales.', ruta: '/dueno/reportes-rosticero', icono: ClipboardList },
+      { titulo: 'Inventarios diarios', detalle: 'Consulta los registros diarios de tus sucursales.', ruta: '/inventarios-sucursales', icono: Boxes },
+      { titulo: 'Notificaciones', detalle: 'Avisos de tus sucursales, reportes y revisiones en una sola bandeja.', ruta: '/notificaciones', icono: Bell },
     ],
   },
   rosticero: {
@@ -87,6 +103,7 @@ const PANELES_POR_ROL = {
     responsabilidad: 'Procesa los registros que te asigna el superadministrador y agrega únicamente la evidencia para enviarlos al dueño.',
     accesos: [
       { titulo: 'Revisiones asignadas', detalle: 'Agrega un video o su URL a cada registro pendiente.', ruta: '/ayudante/revisiones', icono: FileText },
+      { titulo: 'Notificaciones', detalle: 'Avisos de las revisiones que te asignan, en una sola bandeja.', ruta: '/notificaciones', icono: Bell },
     ],
   },
 };
@@ -158,6 +175,18 @@ export default function PanelPrincipal() {
             {panel?.responsabilidad || 'No se encontró una configuración de panel para este rol. Contacta al administrador.'}
           </p>
         </section>
+
+        {rolNormalizado === 'sucursal' && (
+          <div className="mb-4">
+            <button
+              type="button"
+              onClick={() => navigate('/sucursal?emergencia=1')}
+              className="inline-flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm font-bold text-red-600 transition hover:bg-red-500/20 dark:text-red-400"
+            >
+              <AlertTriangle size={17} /> Pedido de emergencia
+            </button>
+          </div>
+        )}
 
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {(panel?.accesos || []).map(({ titulo, detalle, ruta, icono: Icono }) => (

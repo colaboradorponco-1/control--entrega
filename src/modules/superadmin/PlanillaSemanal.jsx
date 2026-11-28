@@ -4,6 +4,8 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Loader2, RefreshCw, X } from 'luc
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { planillaRepository } from '../../repositories/planillaRepository';
+import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
+import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import { exportarAExcel, exportarAPDF } from '../../utils/exportUtils';
 import SeccionCompras from './SeccionCompras';
@@ -27,6 +29,8 @@ export default function PlanillaSemanal() {
   const fechaInicial = location.state?.fechaCaptura;
   const { perfil } = useAuth();
   const { darkMode } = useTheme();
+  const archivoComprasPersonal = useArchivoPersonal(TIPOS_ARCHIVO_PERSONAL.PLANILLAS_COMPRAS);
+  const archivoVentasPersonal = useArchivoPersonal(TIPOS_ARCHIVO_PERSONAL.PLANILLAS_VENTAS_SEMANAL);
 
   const [inicio, setInicio] = useState(() => (
     inicioSemana(fechaInicial ? new Date(`${fechaInicial}T00:00:00`) : new Date())
@@ -34,25 +38,19 @@ export default function PlanillaSemanal() {
   const [sucursales, setSucursales] = useState([]);
   const [proveedores, setProveedores] = useState([]);
   const [compras, setCompras] = useState([]);
-  const [planillasComprasArchivadas, setPlanillasComprasArchivadas] = useState([]);
   const [planillasVentasGuardadas, setPlanillasVentasGuardadas] = useState([]);
   const [cierresVentas, setCierresVentas] = useState([]);
-  const [planillasVentasArchivadas, setPlanillasVentasArchivadas] = useState([]);
   const [ventas, setVentas] = useState(() => new Map());
   const [ventasPendientes, setVentasPendientes] = useState(() => new Set());
   const [ventasCerradas, setVentasCerradas] = useState(() => new Set());
   const [ventasEditando, setVentasEditando] = useState(false);
   const [entregas, setEntregas] = useState(() => new Map());
-  const [inventario, setInventario] = useState(() => new Map());
   const [inventarioPlanta, setInventarioPlanta] = useState([]);
   const [ajustesInventario, setAjustesInventario] = useState([]);
   const [campo, setCampo] = useState('unidades');
   const [seccionActiva, setSeccionActiva] = useState('compras');
   const [filtroProveedorCompras, setFiltroProveedorCompras] = useState('todos');
-  const [filtroProveedorInventario, setFiltroProveedorInventario] = useState('todos');
-  const [verComprasArchivadas, setVerComprasArchivadas] = useState(
-    () => Boolean(location.state?.verComprasArchivadas),
-  );
+  const [verComprasPersonales, setVerComprasPersonales] = useState(false);
   const [vistaVentas, setVistaVentas] = useState('trabajo');
   const [diaIdx, setDiaIdx] = useState(() => {
     if (!fechaInicial) return 0;
@@ -65,9 +63,7 @@ export default function PlanillaSemanal() {
   const [inicioCaptura, setInicioCaptura] = useState(null);
   const [inicioVentasAbierto, setInicioVentasAbierto] = useState(false);
   const [fechaInicioVentas, setFechaInicioVentas] = useState('');
-  const [confirmacionCompras, setConfirmacionCompras] = useState(null);
   const [confirmacionVentas, setConfirmacionVentas] = useState(null);
-  const [procesandoCompras, setProcesandoCompras] = useState(false);
   const [procesandoVentas, setProcesandoVentas] = useState(false);
   const [ajusteInventarioAbierto, setAjusteInventarioAbierto] = useState(false);
   const [formAjusteInventario, setFormAjusteInventario] = useState({
@@ -82,11 +78,11 @@ export default function PlanillaSemanal() {
   const vistaInicialVentasRef = useRef(false);
 
   useEffect(() => {
-    if (!aviso || guardando || procesandoCompras || procesandoVentas) return undefined;
+    if (!aviso || guardando || procesandoVentas) return undefined;
     const duracion = aviso.tipo === 'error' ? 8000 : 5000;
     const temporizador = window.setTimeout(() => setAviso(null), duracion);
     return () => window.clearTimeout(temporizador);
-  }, [aviso, guardando, procesandoCompras, procesandoVentas]);
+  }, [aviso, guardando, procesandoVentas]);
 
   const dias = useMemo(() => diasDeSemana(inicio), [inicio]);
   const rango = useMemo(() => rangoSemana(inicio), [inicio]);
@@ -99,14 +95,8 @@ export default function PlanillaSemanal() {
   const diferenciaUnidadesFisico = formAjusteInventario.unidades === ''
     ? 0
     : Number(formAjusteInventario.unidades) - unidadesStockActual;
-  const ventasSemanaArchivada = planillasVentasArchivadas.some(
-    (planilla) => planilla.semana_inicio === aISO(dias[0]),
-  );
-  const semanasArchivadas = new Set(
-    planillasVentasArchivadas.map((planilla) => planilla.semana_inicio),
-  );
   const semanasBandeja = planillasVentasGuardadas
-    .filter((semana) => !semanasArchivadas.has(semana.semana_inicio))
+    .filter((semana) => !archivoVentasPersonal.ids.has(String(semana.semana_inicio)))
     .map((semana) => {
       const sucursalesCerradas = new Set(
         cierresVentas
@@ -119,6 +109,10 @@ export default function PlanillaSemanal() {
           && sucursales.every((sucursal) => sucursalesCerradas.has(Number(sucursal.id))),
       };
     });
+  const semanasVentasPersonales = [...archivoVentasPersonal.ids]
+    .map(String)
+    .map((semanaInicio) => planillasVentasGuardadas.find((semana) => semana.semana_inicio === semanaInicio))
+    .filter(Boolean);
 
   const card = darkMode ? 'border-slate-800 bg-slate-900' : 'border-gray-200 bg-white';
   const muted = darkMode ? 'text-slate-400' : 'text-gray-500';
@@ -139,29 +133,23 @@ export default function PlanillaSemanal() {
         listaProveedores,
         filasVentas,
         filasEntregas,
-        filasInventario,
         filasInventarioPlanta,
         filasAjustesInventario,
         filasCompras,
-        comprasArchivadas,
         filasVentasCerradas,
         ventasGuardadas,
         todosLosCierresVentas,
-        ventasArchivadas,
       ] = await Promise.all([
         planillaRepository.listarSucursales(),
         planillaRepository.listarProveedores(),
         planillaRepository.listarVentas({ desde, hasta }),
         planillaRepository.listarEntregas({ desde, hasta }),
-        planillaRepository.listarInventario({ desde, hasta }),
         planillaRepository.listarInventarioPlanta({ desde, hasta }),
         planillaRepository.listarAjustesInventarioPlanta({ desde, hasta }),
         planillaRepository.comprasSemana({ desde, hasta }),
-        planillaRepository.listarPlanillasComprasArchivadas({ semanaInicio: desde }),
         planillaRepository.listarVentasCerradas({ semanaInicio: desde }),
         planillaRepository.listarPlanillasVentasGuardadas(),
         planillaRepository.listarCierresVentas(),
-        planillaRepository.listarPlanillasVentasArchivadas(),
       ]);
       const sucursalesCerradas = new Set(filasVentasCerradas.map((fila) => Number(fila.entidad_id)));
 
@@ -181,31 +169,19 @@ export default function PlanillaSemanal() {
       for (const fila of filasEntregas) {
         mapaEntregas.set(`${fila.fecha}|${fila.sucursal_id}`, Number(fila.unidades_entregadas) || 0);
       }
-      const mapaInventario = new Map();
-      for (const fila of filasInventario) {
-        mapaInventario.set(`${fila.fecha}|${fila.proveedor_id}`, {
-          kilos_ayer: fila.kilos_ayer,
-          kilos_entrante: fila.kilos_entrante,
-          kilos_saliente: fila.kilos_saliente,
-        });
-      }
-
       ventasRef.current = mapaVentas;
       setVentas(mapaVentas);
       setVentasCerradas(sucursalesCerradas);
       if (sucursalesCerradas.size) setVentasEditando(false);
       setEntregas(mapaEntregas);
-      setInventario(mapaInventario);
       setInventarioPlanta(filasInventarioPlanta);
       setAjustesInventario(filasAjustesInventario);
       setSucursales(listaSucursales);
       setProveedores(listaProveedores);
 
       setCompras(filasCompras);
-      setPlanillasComprasArchivadas(comprasArchivadas);
       setPlanillasVentasGuardadas(ventasGuardadas);
       setCierresVentas(todosLosCierresVentas);
-      setPlanillasVentasArchivadas(ventasArchivadas);
       if (!vistaInicialVentasRef.current) {
         vistaInicialVentasRef.current = true;
         if (
@@ -218,9 +194,7 @@ export default function PlanillaSemanal() {
       return true;
     } catch (err) {
       const detalle = err.message || 'revisa tu conexión';
-      const faltaArchivado = detalle.includes('planillas_compras_archivadas');
       const faltaBandejaVentas = detalle.includes('planillas_ventas_semanales');
-      const faltaArchivadoVentas = detalle.includes('planillas_ventas_archivadas');
       const faltaCierrePlanillas = detalle.includes('planillas_semanales_cerradas');
       const faltaPlanillasAutomaticas = [
         'listar_entregas_planilla',
@@ -229,12 +203,8 @@ export default function PlanillaSemanal() {
       ].some((funcion) => detalle.includes(funcion));
       setAviso({
         tipo: 'error',
-        texto: faltaArchivado
-          ? `No se pudo cargar la planilla: ${detalle}. Ejecuta supabase/PLANILLAS_COMPRAS_ARCHIVAR.sql en Supabase para habilitar el archivado.`
-          : faltaBandejaVentas
+        texto: faltaBandejaVentas
             ? `No se pudo cargar la planilla: ${detalle}. Ejecuta supabase/PLANILLAS_VENTAS_ARCHIVAR.sql en Supabase para habilitar la bandeja semanal.`
-          : faltaArchivadoVentas
-            ? `No se pudo cargar la planilla: ${detalle}. Ejecuta supabase/PLANILLAS_VENTAS_ARCHIVAR.sql en Supabase para habilitar el archivado semanal de ventas.`
           : faltaCierrePlanillas
             ? `No se pudo cargar la planilla: ${detalle}. Ejecuta supabase/PLANILLAS_CIERRE.sql en Supabase para habilitar el cierre y la edición de ventas.`
           : faltaPlanillasAutomaticas
@@ -300,182 +270,36 @@ export default function PlanillaSemanal() {
     });
   };
 
-  const cambiarVistaCompras = (verArchivadas) => {
-    setVerComprasArchivadas(verArchivadas);
+  const cambiarVistaComprasPersonales = (verPersonales) => {
+    setVerComprasPersonales(verPersonales);
     setFiltroProveedorCompras('todos');
   };
 
-  const solicitarAccionCompra = (tipo, planilla) => {
-    if (tipo === 'archivar') {
-      ejecutarAccionCompra(tipo, planilla);
-      return;
-    }
-
-    const nombre = proveedores.find(
-      (proveedor) => String(proveedor.id) === String(planilla.proveedor_id),
-    )?.nombre || 'proveedor';
-    const descripcion = tipo === 'archivar'
-      ? `Se archivará la planilla semanal de ${nombre}. Sus recibos se conservarán y dejarán de aparecer entre las planillas activas.`
-      : tipo === 'restaurar'
-        ? `La planilla semanal de ${nombre} volverá a las planillas activas. Si estaba cerrada, seguirá cerrada hasta que la reabras.`
-        : `Se eliminarán permanentemente todos los recibos de ${nombre} de la semana ${rangoSemana(new Date(`${planilla.semana_inicio}T00:00:00`))}. Esta acción no se puede deshacer.`;
-    setConfirmacionCompras({
-      tipo,
-      planilla,
-      config: {
-        titulo: tipo === 'archivar'
-          ? 'Archivar planilla semanal'
-          : tipo === 'restaurar'
-            ? 'Restaurar planilla semanal'
-            : 'Eliminar planilla archivada',
-        mensaje: descripcion,
-        labelConfirmar: tipo === 'archivar'
-          ? 'Archivar'
-          : tipo === 'restaurar' ? 'Restaurar' : 'Eliminar definitivamente',
-        variante: tipo === 'restaurar' ? 'default' : tipo === 'archivar' ? 'warning' : 'danger',
-        onConfirmar: () => ejecutarAccionCompra(tipo, planilla),
-      },
-    });
-  };
-
-  const ejecutarAccionCompra = async (tipo, planilla) => {
-    if (!tipo || !planilla || procesandoCompras) return;
-    setProcesandoCompras(true);
-    setAviso({
-      tipo: 'ok',
-      texto: tipo === 'archivar'
-        ? 'Archivando planilla...'
-        : tipo === 'restaurar' ? 'Restaurando planilla...' : 'Eliminando planilla archivada...',
-    });
+  const cambiarArchivoPersonalCompra = async (planilla, archivar) => {
     try {
-      if (tipo === 'eliminar') {
-        await planillaRepository.eliminarPlanillaComprasArchivada({
-          proveedorId: planilla.proveedor_id,
-          semanaInicio: planilla.semana_inicio,
-        });
-      } else {
-        await planillaRepository.archivarPlanillaCompras({
-          proveedorId: planilla.proveedor_id,
-          semanaInicio: planilla.semana_inicio,
-          archivar: tipo === 'archivar',
-        });
-      }
-
-      const recargada = await cargar(inicio, false);
-      if (!recargada) {
-        setAviso({
-          tipo: 'error',
-          texto: 'La acción se completó, pero no se pudo actualizar la lista. Recárgala para ver el estado actual.',
-        });
-      } else {
-        setAviso({
-          tipo: 'ok',
-          texto: tipo === 'archivar'
-            ? 'Planilla archivada. Puedes verla desde “Archivadas”.'
-            : tipo === 'restaurar'
-              ? 'Planilla restaurada a las planillas activas.'
-              : 'Planilla archivada y sus recibos eliminados definitivamente.',
-        });
-        if (tipo === 'archivar') setVerComprasArchivadas(true);
-        if (tipo === 'restaurar' || tipo === 'eliminar') setVerComprasArchivadas(false);
-      }
-    } catch (err) {
-      const detalle = err.message || 'No se pudo completar la acción.';
-      const faltaFuncion = detalle.includes('archivar_planilla_compras')
-        || detalle.includes('eliminar_planilla_compras_archivada')
-        || err.code === 'PGRST202';
-      const noEsSuperadmin = err.code === '42501'
-        || detalle.toLowerCase().includes('solo el superadministrador');
+      const clave = `${planilla.proveedor_id}:${planilla.semana_inicio || aISO(dias[0])}`;
+      if (archivar) await archivoComprasPersonal.archivar(clave);
+      else await archivoComprasPersonal.restaurar(clave);
       setAviso({
-        tipo: 'error',
-        texto: faltaFuncion
-          ? `Supabase todavía no tiene activa la función de archivado. Ejecuta supabase/PLANILLAS_COMPRAS_ARCHIVAR.sql en el SQL Editor y vuelve a intentar. Detalle: ${detalle}`
-          : noEsSuperadmin
-            ? `La sesión actual no tiene permisos de superadministrador para esta acción. Detalle: ${detalle}`
-            : `No se pudo ${tipo === 'archivar' ? 'archivar' : tipo === 'restaurar' ? 'restaurar' : 'eliminar'} la planilla. Detalle: ${detalle}`,
+        tipo: 'ok',
+        texto: archivar ? 'Planilla de compras oculta solo para tu cuenta.' : 'Planilla de compras restaurada en tu vista.',
       });
-    } finally {
-      setProcesandoCompras(false);
-      setConfirmacionCompras(null);
-    }
-  };
-
-  const solicitarAccionVentas = (tipo, semanaInicio = aISO(dias[0])) => {
-    const semana = rangoSemana(new Date(`${semanaInicio}T00:00:00`));
-    const descripcion = tipo === 'archivar'
-      ? `Se archivará la semana ${semana} completa. La plantilla quedará en solo lectura y podrás restaurarla después.`
-      : tipo === 'restaurar'
-        ? `La semana ${semana} volverá a las planillas activas. Seguirá cerrada hasta que pulses “Editar”.`
-        : `Se eliminarán definitivamente los datos de ventas de todas las sucursales de la semana ${semana}. Esta acción no se puede deshacer.`;
-    setConfirmacionVentas({
-      titulo: tipo === 'archivar'
-        ? 'Archivar semana de ventas'
-        : tipo === 'restaurar'
-          ? 'Restaurar semana de ventas'
-          : 'Eliminar semana de ventas',
-      mensaje: descripcion,
-      labelConfirmar: tipo === 'archivar'
-        ? 'Archivar semana'
-        : tipo === 'restaurar' ? 'Restaurar semana' : 'Eliminar definitivamente',
-      variante: tipo === 'restaurar' ? 'default' : tipo === 'archivar' ? 'warning' : 'danger',
-      onConfirmar: () => ejecutarAccionVentas(tipo, semanaInicio),
-    });
-  };
-
-  const ejecutarAccionVentas = async (tipo, semanaInicio) => {
-    if (procesandoVentas) return;
-    setProcesandoVentas(true);
-    try {
-      if (tipo === 'eliminar') {
-        await planillaRepository.eliminarPlanillaVentas({ semanaInicio });
-      } else {
-        await planillaRepository.archivarPlanillaVentasSemanal({
-          semanaInicio,
-          archivar: tipo === 'archivar',
-        });
-      }
-
-      if (tipo === 'restaurar') {
-        setInicio(inicioSemana(new Date(`${semanaInicio}T00:00:00`)));
-        setSeccionActiva('ventas');
-        setVistaVentas('trabajo');
-        setAviso({
-          tipo: 'ok',
-          texto: 'Semana restaurada a las planillas activas. Sigue cerrada hasta que la edites.',
-        });
-      } else {
-        const recargada = await cargar(inicio, false);
-        setVistaVentas('archivadas');
-        setAviso(recargada
-          ? {
-            tipo: 'ok',
-            texto: tipo === 'archivar'
-              ? 'Semana archivada. Puedes verla o restaurarla desde “Archivadas”.'
-              : 'Semana de ventas eliminada definitivamente.',
-          }
-          : {
-            tipo: 'error',
-            texto: 'La acción se completó, pero no se pudo actualizar la lista. Recárgala para ver el estado actual.',
-          });
-      }
     } catch (error) {
-      const detalle = error.message || 'No se pudo completar la acción.';
-      const faltaFuncion = detalle.includes('archivar_planilla_ventas')
-        || detalle.includes('eliminar_planilla_ventas')
-        || error.code === 'PGRST202';
-      const noEsSuperadmin = error.code === '42501'
-        || detalle.toLowerCase().includes('solo el superadministrador');
+      setAviso({ tipo: 'error', texto: error.message || 'No se pudo actualizar tu archivo personal.' });
+    }
+  };
+
+  const cambiarArchivoPersonalSemanaVentas = async (semanaInicio, archivar) => {
+    try {
+      if (archivar) await archivoVentasPersonal.archivar(semanaInicio);
+      else await archivoVentasPersonal.restaurar(semanaInicio);
+      setVistaVentas(archivar ? 'personales' : 'bandeja');
       setAviso({
-        tipo: 'error',
-        texto: faltaFuncion
-          ? `Supabase todavía no tiene activa esta función. Ejecuta supabase/PLANILLAS_VENTAS_ARCHIVAR.sql en el SQL Editor. Detalle: ${detalle}`
-          : noEsSuperadmin
-            ? `La sesión actual no tiene permisos de superadministrador. Detalle: ${detalle}`
-            : `No se pudo ${tipo === 'archivar' ? 'archivar' : tipo === 'restaurar' ? 'restaurar' : 'eliminar'} la semana. Detalle: ${detalle}`,
+        tipo: 'ok',
+        texto: archivar ? 'Semana oculta solo para tu cuenta.' : 'Semana restaurada en tu bandeja.',
       });
-    } finally {
-      setProcesandoVentas(false);
-      setConfirmacionVentas(null);
+    } catch (error) {
+      setAviso({ tipo: 'error', texto: error.message || 'No se pudo actualizar tu archivo personal.' });
     }
   };
 
@@ -562,17 +386,9 @@ export default function PlanillaSemanal() {
 
   const iniciarVentas = async (evento) => {
     evento.preventDefault();
-    if (!fechaInicioVentas || guardando || procesandoVentas || ventasSemanaArchivada) return;
+    if (!fechaInicioVentas || guardando || procesandoVentas) return;
     if (!(await guardarVentasSemana())) return;
     const semanaElegida = inicioSemana(new Date(`${fechaInicioVentas}T00:00:00`));
-    const semanaElegidaISO = aISO(semanaElegida);
-    if (planillasVentasArchivadas.some((planilla) => planilla.semana_inicio === semanaElegidaISO)) {
-      setAviso({
-        tipo: 'error',
-        texto: 'Esa semana está archivada. Restáurala desde “Archivadas” antes de iniciar o editar.',
-      });
-      return;
-    }
     if (aISO(semanaElegida) === aISO(inicio)) {
       setVentasEditando(ventasCerradas.size === 0);
       setInicioVentasAbierto(false);
@@ -597,7 +413,7 @@ export default function PlanillaSemanal() {
   };
 
   const editarVentas = async () => {
-    if (guardando || procesandoVentas || ventasSemanaArchivada) return;
+    if (guardando || procesandoVentas) return;
     const sucursalesCerradas = [...ventasCerradas];
     if (sucursalesCerradas.length) {
       setProcesandoVentas(true);
@@ -626,13 +442,6 @@ export default function PlanillaSemanal() {
     setVentasEditando(true);
   };
 
-  const verSemanaArchivada = async (semanaInicio) => {
-    if (!(await guardarVentasSemana())) return;
-    setInicio(inicioSemana(new Date(`${semanaInicio}T00:00:00`)));
-    setSeccionActiva('ventas');
-    setVistaVentas('trabajo');
-  };
-
   const cambiarVistaVentas = async (vista) => {
     if (vista === 'trabajo') {
       setVistaVentas('trabajo');
@@ -651,7 +460,7 @@ export default function PlanillaSemanal() {
   };
 
   const cerrarVentas = () => {
-    if (sucursales.length === 0 || ventasSemanaArchivada) return;
+    if (sucursales.length === 0) return;
     setConfirmacionVentas({
       titulo: 'Cerrar plantilla de ventas',
       mensaje: `Se guardarán los cambios y se cerrará la semana ${rango} para todas las sucursales. Para volver a editarla, pulsa “Editar”.`,
@@ -707,51 +516,6 @@ export default function PlanillaSemanal() {
       },
     });
   };
-
-  const editarInventario = (proveedor, fecha) => {
-    navigate('/planilla/captura', {
-      state: {
-        tipo: 'inventario',
-        fecha,
-        entidadId: String(proveedor.id),
-        entidadNombre: proveedor.nombre,
-      },
-    });
-  };
-
-  const traerSaldoAyer = useCallback(async ({ fechaActual, fechaAyer }) => {
-    try {
-      setGuardando(true);
-      const filas = await planillaRepository.listarInventario({ desde: fechaAyer, hasta: fechaAyer });
-      const porProveedor = new Map(filas.map((fila) => [fila.proveedor_id, fila]));
-      const activos = proveedores.filter((item) => item.activo !== false);
-      const guardados = await Promise.all(activos.map(async (proveedor) => {
-        const previo = porProveedor.get(proveedor.id);
-        const saldoHoy = previo
-          ? Number(previo.kilos_ayer) + Number(previo.kilos_entrante) - Number(previo.kilos_saliente)
-          : 0;
-        const anterior = inventario.get(`${fechaActual}|${proveedor.id}`) || {};
-        const registro = { ...anterior, kilos_ayer: saldoHoy };
-        await planillaRepository.guardarInventario({
-          fecha: fechaActual,
-          proveedorId: proveedor.id,
-          kilosAyer: registro.kilos_ayer,
-          kilosEntrante: registro.kilos_entrante,
-          kilosSaliente: registro.kilos_saliente,
-          creadoPor: perfil?.id,
-        });
-        return [proveedor.id, registro];
-      }));
-      const copia = new Map(inventario);
-      for (const [proveedorId, registro] of guardados) copia.set(`${fechaActual}|${proveedorId}`, registro);
-      setInventario(copia);
-      setAviso({ tipo: 'ok', texto: 'Saldo de ayer aplicado como S. AYER.' });
-    } catch (err) {
-      setAviso({ tipo: 'error', texto: 'No se pudo traer el saldo de ayer: ' + (err.message || '') });
-    } finally {
-      setGuardando(false);
-    }
-  }, [inventario, perfil, proveedores]);
 
   const registrarAjusteInventario = async (evento) => {
     evento.preventDefault();
@@ -841,15 +605,9 @@ export default function PlanillaSemanal() {
     exportarAPDF(columnas, filas, `Ventas ${rango}`, `Ventas_${aISO(dias[0])}`);
   };
 
-  const proveedoresConInventario = proveedores.filter((proveedor) => (
-    inventario.has(`${aISO(dias[diaIdx])}|${proveedor.id}`)
-  ));
-  const proveedoresVisiblesInventario = filtroProveedorInventario === 'todos'
-    ? proveedoresConInventario
-    : proveedoresConInventario.filter((proveedor) => String(proveedor.id) === filtroProveedorInventario);
   const filasInventario = (iso) => {
     const stockAuto = inventarioPlanta.find((fila) => fila.fecha === iso);
-    const filaAutomatica = stockAuto ? [{
+    return stockAuto ? [{
       Proveedor: 'Stock total de planta (automático)',
       'S. AYER': Number(stockAuto.kilos_iniciales) || 0,
       ENTRANTE: Number(stockAuto.kilos_recibidos) || 0,
@@ -859,25 +617,6 @@ export default function PlanillaSemanal() {
       'UNIDADES AJUSTADAS': Number(stockAuto.unidades_ajustadas) || 0,
       'UNIDADES HOY': Number(stockAuto.unidades_saldo) || 0,
     }] : [];
-    const filasManuales = proveedoresVisiblesInventario
-      .filter((proveedor) => inventario.has(`${iso}|${proveedor.id}`))
-      .map((proveedor) => {
-    const r = inventario.get(`${iso}|${proveedor.id}`) || {};
-    const ayer = Number(r.kilos_ayer || 0);
-    const entrante = Number(r.kilos_entrante || 0);
-    const saliente = Number(r.kilos_saliente || 0);
-        return {
-          Proveedor: `${proveedor.nombre} (manual)`,
-          'S. AYER': ayer,
-          ENTRANTE: entrante,
-          SALIENTE: saliente,
-          AJUSTES: 0,
-          'S. HOY': ayer + entrante - saliente,
-          'UNIDADES AJUSTADAS': '',
-          'UNIDADES HOY': '',
-        };
-      });
-    return [...filaAutomatica, ...filasManuales];
   };
   const exportarInventarioExcel = () => exportarAExcel(filasInventario(aISO(dias[diaIdx])), `Inventario_${aISO(dias[diaIdx])}`);
   const exportarInventarioPDF = () => {
@@ -900,31 +639,32 @@ export default function PlanillaSemanal() {
     );
   };
 
-  const idsComprasArchivadas = new Set(
-    planillasComprasArchivadas.map((planilla) => String(planilla.proveedor_id)),
+  const semanaComprasISO = aISO(dias[0]);
+  const idsComprasPersonales = new Set(
+    [...archivoComprasPersonal.ids]
+      .filter((id) => id.endsWith(`:${semanaComprasISO}`))
+      .map((id) => id.slice(0, id.lastIndexOf(':'))),
   );
   const comprasActivas = compras.filter(
-    (compra) => !idsComprasArchivadas.has(String(compra.proveedor_id)),
+    (compra) => !idsComprasPersonales.has(String(compra.proveedor_id)),
   );
-  const comprasArchivadas = compras.filter(
-    (compra) => idsComprasArchivadas.has(String(compra.proveedor_id)),
+  const comprasArchivadasPersonales = compras.filter(
+    (compra) => idsComprasPersonales.has(String(compra.proveedor_id)),
   );
+  const comprasEnVista = verComprasPersonales ? comprasArchivadasPersonales : comprasActivas;
+  const proveedoresEnVistaCompras = proveedores.filter((proveedor) => (
+    comprasEnVista.some((compra) => String(compra.proveedor_id) === String(proveedor.id))
+  ));
   const proveedoresConCompras = proveedores.filter((proveedor) => (
     comprasActivas.some((compra) => String(compra.proveedor_id) === String(proveedor.id))
   ));
-  const proveedoresVisiblesCompras = filtroProveedorCompras === 'todos'
-    ? proveedoresConCompras
-    : proveedoresConCompras.filter((proveedor) => String(proveedor.id) === filtroProveedorCompras);
-  const proveedoresArchivados = planillasComprasArchivadas
-    .map((planilla) => ({
-      ...planilla,
-      nombre: proveedores.find(
-        (proveedor) => String(proveedor.id) === String(planilla.proveedor_id),
-      )?.nombre || `Proveedor ${planilla.proveedor_id}`,
-    }))
-    .filter((planilla) => filtroProveedorCompras === 'todos'
-      || String(planilla.proveedor_id) === filtroProveedorCompras);
-  const comprasVisibles = (verComprasArchivadas ? comprasArchivadas : comprasActivas)
+  const proveedoresVisiblesCompras = verComprasPersonales
+    ? proveedoresEnVistaCompras.filter((proveedor) => filtroProveedorCompras === 'todos'
+      || String(proveedor.id) === filtroProveedorCompras)
+    : filtroProveedorCompras === 'todos'
+      ? proveedoresConCompras
+      : proveedoresConCompras.filter((proveedor) => String(proveedor.id) === filtroProveedorCompras);
+  const comprasVisibles = comprasEnVista
     .filter((compra) => filtroProveedorCompras === 'todos'
       || String(compra.proveedor_id) === filtroProveedorCompras);
   const reporteCompras = () => construirReporteCompras(comprasVisibles, proveedoresVisiblesCompras, dias);
@@ -1010,6 +750,11 @@ export default function PlanillaSemanal() {
             {aviso.texto}
           </div>
         )}
+        {(archivoComprasPersonal.error || archivoVentasPersonal.error) && (
+          <div className={`mb-4 rounded-xl border px-4 py-3 text-sm ${darkMode ? 'border-amber-500/40 bg-amber-950/30 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+            No se pudo cargar tu archivo personal. Ejecuta supabase/ARCHIVO_PERSONAL_HISTORIALES.sql. {archivoComprasPersonal.error || archivoVentasPersonal.error}
+          </div>
+        )}
 
         {cargando ? (
           <div className={`flex items-center justify-center gap-2 rounded-2xl border py-16 ${card} ${muted}`}>
@@ -1046,15 +791,14 @@ export default function PlanillaSemanal() {
               <SeccionCompras
                 reporte={reporteCompras()}
                 compras={comprasVisibles}
-                proveedores={verComprasArchivadas
-                  ? proveedoresArchivados.map((planilla) => ({
-                    id: planilla.proveedor_id,
-                    nombre: planilla.nombre,
-                  }))
-                  : proveedoresConCompras}
-                proveedoresArchivados={proveedoresArchivados}
-                mostrarArchivadas={verComprasArchivadas}
-                onMostrarArchivadas={cambiarVistaCompras}
+                proveedores={verComprasPersonales ? proveedoresEnVistaCompras : proveedoresConCompras}
+                mostrarPersonales={verComprasPersonales}
+                proveedoresPersonales={proveedoresEnVistaCompras.map((proveedor) => ({
+                  proveedor_id: proveedor.id,
+                  nombre: proveedor.nombre,
+                  semana_inicio: semanaComprasISO,
+                }))}
+                onMostrarPersonales={cambiarVistaComprasPersonales}
                 filtroProveedor={filtroProveedorCompras}
                 onFiltroProveedor={setFiltroProveedorCompras}
                 oscuro={darkMode}
@@ -1062,10 +806,8 @@ export default function PlanillaSemanal() {
                 semanaInicio={aISO(dias[0])}
                 onIniciar={() => abrirInicioCaptura('compras')}
                 onEditarPlanilla={editarPlanillaCompras}
-                onArchivar={(planilla) => solicitarAccionCompra('archivar', planilla)}
-                onRestaurar={(planilla) => solicitarAccionCompra('restaurar', planilla)}
-                onEliminar={(planilla) => solicitarAccionCompra('eliminar', planilla)}
-                procesando={procesandoCompras}
+                onArchivarPersonal={cambiarArchivoPersonalCompra}
+                procesando={guardando}
                 acciones={<BotonesExportar oscuro={darkMode} onExcel={exportarComprasExcel} onPDF={exportarComprasPDF} />}
               />
             )}
@@ -1079,10 +821,8 @@ export default function PlanillaSemanal() {
                 setCampo={setCampo}
                 oscuro={darkMode}
                 cerrada={ventasCerradas.size > 0}
-                archivada={ventasSemanaArchivada}
                 vistaVentas={vistaVentas}
                 semanasBandeja={semanasBandeja}
-                planillasArchivadas={planillasVentasArchivadas}
                 editando={ventasEditando}
                 procesando={procesandoVentas}
                 guardando={guardando}
@@ -1094,32 +834,22 @@ export default function PlanillaSemanal() {
                 }}
                 onEditar={editarVentas}
                 onCerrar={cerrarVentas}
-                onArchivar={(semanaInicio) => solicitarAccionVentas('archivar', semanaInicio)}
-                onRestaurar={(semanaInicio) => solicitarAccionVentas('restaurar', semanaInicio)}
-                onEliminar={(semanaInicio = aISO(dias[0])) => solicitarAccionVentas('eliminar', semanaInicio)}
+                semanasPersonales={semanasVentasPersonales}
+                onArchivarPersonalSemana={cambiarArchivoPersonalSemanaVentas}
                 onCambiarVista={cambiarVistaVentas}
                 onAbrirSemana={abrirSemanaBandeja}
-                onVerArchivada={verSemanaArchivada}
-                onVolverArchivadas={() => setVistaVentas('archivadas')}
                 onCambiar={cambiarVenta}
                 acciones={<BotonesExportar oscuro={darkMode} onExcel={exportarVentasExcel} onPDF={exportarVentasPDF} />}
               />
             )}
             {seccionActiva === 'inventario' && (
               <SeccionInventario
-                proveedores={proveedores}
                 dias={dias}
                 diaIdx={diaIdx}
                 setDiaIdx={setDiaIdx}
-                inventario={inventario}
                 inventarioPlanta={inventarioPlanta}
                 ajustesInventario={ajustesInventario}
-                filtroProveedor={filtroProveedorInventario}
-                onFiltroProveedor={setFiltroProveedorInventario}
-                onTraerAyer={traerSaldoAyer}
                 oscuro={darkMode}
-                onIniciar={() => abrirInicioCaptura('inventario')}
-                onEditar={editarInventario}
                 onExportarExcel={exportarInventarioExcel}
                 onExportarPDF={exportarInventarioPDF}
                 onAbrirAjuste={() => {
@@ -1247,7 +977,10 @@ export default function PlanillaSemanal() {
                       className={`mt-1.5 w-full rounded-lg border px-3 py-2 text-sm outline-none focus:border-amber-500 ${inputCaptura}`}
                     >
                       <option value="">Selecciona una opción</option>
-                      {(inicioCaptura.tipo === 'ventas' ? sucursales : proveedores).map((entidad) => (
+                      {(inicioCaptura.tipo === 'ventas'
+                        ? sucursales
+                        : proveedores.filter((proveedor) => proveedor.activo !== false)
+                      ).map((entidad) => (
                         <option key={entidad.id} value={entidad.id}>
                           {entidad.nombre}{entidad.activo === false ? ' (inactivo)' : ''}
                         </option>
@@ -1394,13 +1127,6 @@ export default function PlanillaSemanal() {
         )}
 
       </div>
-      <ModalConfirmar
-        config={confirmacionCompras?.config}
-        onCerrar={() => {
-          if (!procesandoCompras) setConfirmacionCompras(null);
-        }}
-        cargando={procesandoCompras}
-      />
       <ModalConfirmar
         config={confirmacionVentas}
         onCerrar={() => {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useId } from 'react';
+import { useState, useEffect, useCallback, useId, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { notificacionesRepository } from '../repositories/notificacionesRepository';
 import { evidenciasRepository } from '../repositories/evidenciasRepository';
@@ -24,8 +24,13 @@ export function useAvisos() {
   const { usuario } = useAuth();
   const [avisos, setAvisos] = useState([]);
   const [urls, setUrls] = useState({});
+  // Evidencias que no se pudieron abrir (permisos del bucket o
+  // archivo que ya no existe). Se guardan para poder avisarle a la
+  // persona en vez de dejar un spinner girando para siempre.
+  const [erroresUrl, setErroresUrl] = useState({});
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
+  const rutasFirmadasProcesadas = useRef('');
 
   // Un canal por instancia: la campana y la bandeja pueden estar
   // montadas a la vez y no se pisan entre si. El id de React trae
@@ -84,8 +89,13 @@ export function useAvisos() {
     const rutas = [...new Set(avisos.flatMap(rutasDeEvidencia))];
     if (rutas.length === 0) {
       setUrls({});
+      setErroresUrl({});
+      rutasFirmadasProcesadas.current = '';
       return undefined;
     }
+    const claveRutas = rutas.join('|');
+    if (rutasFirmadasProcesadas.current === claveRutas) return undefined;
+    rutasFirmadasProcesadas.current = claveRutas;
 
     let vivo = true;
     (async () => {
@@ -93,13 +103,35 @@ export function useAvisos() {
         rutas.map(async (ruta) => {
           try {
             const url = /^https?:\/\//i.test(ruta) ? ruta : await evidenciasRepository.url(ruta);
-            return [ruta, url];
-          } catch {
-            return [ruta, null];
+            return [ruta, { url }];
+          } catch (fallo) {
+            // No se lo come: la tarjeta le avisa a la persona que la
+            // evidencia no se pudo abrir y por que.
+            const mensaje = String(fallo?.message || '').toLowerCase();
+            const sinPermiso = /denied|not authorized|permission|row-level|política|policy/i.test(mensaje);
+            const noExiste = /nosuchkey|object not found|no such (key|object)|404/.test(mensaje)
+              || fallo?.statusCode === '404'
+              || fallo?.status === 404
+              || fallo?.code === 'NoSuchKey';
+            return [ruta, {
+              error: noExiste
+                ? 'no-existe'
+                : sinPermiso
+                  ? 'no-permiso'
+                  : 'no-se-pudo-abrir',
+            }];
           }
         })
       );
-      if (vivo) setUrls(Object.fromEntries(pares));
+      if (!vivo) return;
+      const nuevasUrls = {};
+      const nuevosErrores = {};
+      pares.forEach(([ruta, resultado]) => {
+        if (resultado.url) nuevasUrls[ruta] = resultado.url;
+        if (resultado.error) nuevosErrores[ruta] = resultado.error;
+      });
+      setUrls(nuevasUrls);
+      setErroresUrl(nuevosErrores);
     })();
 
     return () => {
@@ -127,5 +159,66 @@ export function useAvisos() {
     }
   }, []);
 
-  return { avisos, urls, cargando, error, cargar, marcarLeida, marcarTodas };
+  const archivar = useCallback(async (aviso) => {
+    await notificacionesRepository.archivar(aviso.id);
+    setAvisos((actuales) =>
+      actuales.map((actual) => (
+        actual.id === aviso.id ? { ...actual, archivado: true } : actual
+      ))
+    );
+  }, []);
+
+  const restaurar = useCallback(async (aviso) => {
+    await notificacionesRepository.restaurar(aviso.id);
+    setAvisos((actuales) =>
+      actuales.map((actual) => (
+        actual.id === aviso.id ? { ...actual, archivado: false, archivado_en: null } : actual
+      ))
+    );
+  }, []);
+
+  // Mandar a la papelera: no borra nada, solo deja de verse.
+  const moverAPapelera = useCallback(async (aviso) => {
+    await notificacionesRepository.moverAPapelera(aviso.id);
+    setAvisos((actuales) =>
+      actuales.map((actual) => (
+        actual.id === aviso.id
+          ? { ...actual, eliminado: true, eliminado_en: new Date().toISOString() }
+          : actual
+      ))
+    );
+  }, []);
+
+  const restaurarDePapelera = useCallback(async (aviso) => {
+    await notificacionesRepository.restaurarDePapelera(aviso.id);
+    setAvisos((actuales) =>
+      actuales.map((actual) => (
+        actual.id === aviso.id
+          ? { ...actual, eliminado: false, eliminado_en: null }
+          : actual
+      ))
+    );
+  }, []);
+
+  // Borrado definitivo: solo admin/superadmin y solo desde la papelera.
+  const eliminarDefinitivo = useCallback(async (aviso) => {
+    await notificacionesRepository.eliminarDefinitivo(aviso.id);
+    setAvisos((actuales) => actuales.filter((actual) => actual.id !== aviso.id));
+  }, []);
+
+  return {
+    avisos,
+    urls,
+    erroresUrl,
+    cargando,
+    error,
+    cargar,
+    marcarLeida,
+    marcarTodas,
+    archivar,
+    restaurar,
+    moverAPapelera,
+    restaurarDePapelera,
+    eliminarDefinitivo,
+  };
 }

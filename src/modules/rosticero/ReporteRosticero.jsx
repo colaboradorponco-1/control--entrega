@@ -5,11 +5,13 @@ import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../config/supabaseClient';
 import { authRepository } from '../../repositories/AuthRepository';
 import { evidenciasRepository } from '../../repositories/evidenciasRepository';
+import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
+import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
 import FirmaCanvas from '../../components/FirmaCanvas';
 import {
   ArrowLeft, LogOut, Sun, Moon, Loader2, Plus, X,
-  ClipboardList, CheckCircle, Trash2, AlertCircle, Archive, ArchiveRestore,
-  Search, ChevronLeft, ChevronRight, Printer,
+  ClipboardList, CheckCircle, AlertCircle, Archive, ArchiveRestore,
+  Search, ChevronLeft, ChevronRight, Printer, Pencil,
 } from 'lucide-react';
 import {
   normalizarBusqueda,
@@ -26,9 +28,25 @@ const escaparHtml = (valor) => String(valor ?? 'No registrado').replace(/[&<>"']
 })[caracter]);
 const textoNoInformado = 'No registrado';
 
+const formularioInicialRosticero = () => ({
+  sucursal_id: '',
+  fecha: new Date().toISOString().slice(0, 10),
+  hora_ingreso: '',
+  saldo_inicio_dia: '',
+  ingresos_dia: '',
+  saldo_final_dia: '',
+  pollos_vendidos_sistema: '',
+  obs_pollos_enfermos: false,
+  obs_pollos_pequenos: false,
+  obs_otros: false,
+  observaciones_detalle: '',
+  cajero: '',
+  supervisor: '',
+});
+
 export default function ReporteRosticero() {
   const { darkMode, toggleTheme } = useTheme();
-  const { perfil } = useAuth();
+  const { perfil, usuario } = useAuth();
   const navigate = useNavigate();
 
   const [reportes, setReportes] = useState([]);
@@ -36,9 +54,10 @@ export default function ReporteRosticero() {
   const [cargando, setCargando] = useState(true);
   const [mostrarForm, setMostrarForm] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  const [reporteEnEdicion, setReporteEnEdicion] = useState(null);
   const [error, setError] = useState(null);
   const [mensaje, setMensaje] = useState(null);
-  const [verArchivados, setVerArchivados] = useState(false);
+  const [verArchivadosPersonales, setVerArchivadosPersonales] = useState(false);
   const [procesandoId, setProcesandoId] = useState(null);
   const [periodo, setPeriodo] = useState(rangoUltimos30Dias);
   const [sucursalFiltro, setSucursalFiltro] = useState('todas');
@@ -46,22 +65,9 @@ export default function ReporteRosticero() {
   const [busquedaAplicada, setBusquedaAplicada] = useState('');
   const [pagina, setPagina] = useState(0);
   const [totalReportes, setTotalReportes] = useState(0);
+  const archivoPersonal = useArchivoPersonal(TIPOS_ARCHIVO_PERSONAL.REPORTES_ROSTICERO);
 
-  const [form, setForm] = useState({
-    sucursal_id: '',
-    fecha: new Date().toISOString().slice(0, 10),
-    hora_ingreso: '',
-    saldo_inicio_dia: '',
-    ingresos_dia: '',
-    saldo_final_dia: '',
-    pollos_vendidos_sistema: '',
-    obs_pollos_enfermos: false,
-    obs_pollos_pequenos: false,
-    obs_otros: false,
-    observaciones_detalle: '',
-    cajero: '',
-    supervisor: '',
-  });
+  const [form, setForm] = useState(formularioInicialRosticero);
   const [firma, setFirma] = useState(null);
 
   const card = darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-gray-200';
@@ -72,10 +78,9 @@ export default function ReporteRosticero() {
   const strong = darkMode ? 'text-white' : 'text-gray-900';
   const normal = darkMode ? 'text-slate-300' : 'text-gray-700';
   const puedeGestionarReportes = perfil?.roles?.nombre === 'rosticero';
-  const puedeVerArchivados = puedeGestionarReportes
-    || ['administrador', 'superadmin', 'superadministrador'].includes(perfil?.roles?.nombre);
 
   const cargar = useCallback(async (paginaSolicitada = pagina) => {
+    if (archivoPersonal.cargando) return;
     try {
       setCargando(true);
       setError(null);
@@ -87,8 +92,18 @@ export default function ReporteRosticero() {
         .from('reportes_rosticero')
         .select('*, sucursales(nombre, sector)', { count: 'exact' })
         .order('fecha', { ascending: false })
-        .range(paginaSolicitada * POR_PAGINA, (paginaSolicitada + 1) * POR_PAGINA - 1)
-        .eq('archivado', verArchivados);
+        .range(paginaSolicitada * POR_PAGINA, (paginaSolicitada + 1) * POR_PAGINA - 1);
+      const idsPersonales = [...archivoPersonal.ids].map(Number).filter(Number.isFinite);
+      if (verArchivadosPersonales) {
+        if (!idsPersonales.length) {
+          setReportes([]);
+          setTotalReportes(0);
+          return;
+        }
+        query = query.in('id', idsPersonales);
+      } else if (idsPersonales.length) {
+        query = query.not('id', 'in', `(${idsPersonales.join(',')})`);
+      }
       if (periodo.desde) query = query.gte('fecha', periodo.desde);
       if (periodo.hasta) query = query.lte('fecha', periodo.hasta);
       if (sucursalFiltro !== 'todas') query = query.eq('sucursal_id', Number(sucursalFiltro));
@@ -105,7 +120,7 @@ export default function ReporteRosticero() {
     } finally {
       setCargando(false);
     }
-  }, [busquedaAplicada, pagina, periodo, sucursalFiltro, verArchivados]);
+  }, [archivoPersonal.cargando, archivoPersonal.ids, busquedaAplicada, pagina, periodo, sucursalFiltro, verArchivadosPersonales]);
 
   useEffect(() => { cargar(); }, [cargar]);
 
@@ -120,7 +135,50 @@ export default function ReporteRosticero() {
   const totalPollosHornear = (Number(form.saldo_inicio_dia) || 0) + (Number(form.ingresos_dia) || 0);
   const pollosVendidos = totalPollosHornear - (Number(form.saldo_final_dia) || 0);
 
-  const crearReporte = async (e) => {
+  const cancelarFormulario = () => {
+    setMostrarForm(false);
+    setReporteEnEdicion(null);
+    setForm(formularioInicialRosticero());
+    setFirma(null);
+    setError(null);
+  };
+
+  const abrirNuevoReporte = () => {
+    setReporteEnEdicion(null);
+    setForm(formularioInicialRosticero());
+    setFirma(null);
+    setError(null);
+    setMostrarForm(true);
+  };
+
+  const editarReporte = (reporte) => {
+    if (!puedeGestionarReportes || reporte.creado_por !== usuario?.id) {
+      setError('Solo puedes editar tus propios reportes activos.');
+      return;
+    }
+
+    setReporteEnEdicion(reporte);
+    setForm({
+      sucursal_id: String(reporte.sucursal_id),
+      fecha: reporte.fecha,
+      hora_ingreso: reporte.hora_ingreso || '',
+      saldo_inicio_dia: String(reporte.saldo_inicio_dia ?? 0),
+      ingresos_dia: String(reporte.ingresos_dia ?? 0),
+      saldo_final_dia: String(reporte.saldo_final_dia ?? 0),
+      pollos_vendidos_sistema: reporte.pollos_vendidos_sistema ?? '',
+      obs_pollos_enfermos: Boolean(reporte.obs_pollos_enfermos),
+      obs_pollos_pequenos: Boolean(reporte.obs_pollos_pequenos),
+      obs_otros: Boolean(reporte.obs_otros),
+      observaciones_detalle: reporte.observaciones_detalle || '',
+      cajero: reporte.cajero || '',
+      supervisor: reporte.supervisor || '',
+    });
+    setFirma(null);
+    setError(null);
+    setMostrarForm(true);
+  };
+
+  const guardarReporte = async (e) => {
     e.preventDefault();
     if (!puedeGestionarReportes) {
       setError('Solo el rol rosticero puede registrar reportes.');
@@ -128,6 +186,10 @@ export default function ReporteRosticero() {
     }
     if (!form.sucursal_id || !form.fecha) {
       setError('Selecciona sucursal y fecha.');
+      return;
+    }
+    if ((Number(form.saldo_final_dia) || 0) > totalPollosHornear) {
+      setError(`El saldo final no puede superar el total para hornear (${totalPollosHornear}). Revisa el saldo inicial y los ingresos del día.`);
       return;
     }
     try {
@@ -153,30 +215,46 @@ export default function ReporteRosticero() {
         firmaUrl = urlData.publicUrl;
       }
 
-      const { error: err } = await supabase.rpc('crear_reporte_rosticero', {
-        p_sucursal_id: Number(form.sucursal_id),
-        p_fecha: form.fecha,
-        p_hora_ingreso: form.hora_ingreso || null,
-        p_saldo_inicio_dia: Number(form.saldo_inicio_dia) || 0,
-        p_ingresos_dia: Number(form.ingresos_dia) || 0,
-        p_saldo_final_dia: Number(form.saldo_final_dia) || 0,
-        p_pollos_vendidos_sistema: form.pollos_vendidos_sistema ? Number(form.pollos_vendidos_sistema) : null,
-        p_obs_pollos_enfermos: form.obs_pollos_enfermos,
-        p_obs_pollos_pequenos: form.obs_pollos_pequenos,
-        p_obs_otros: form.obs_otros,
-        p_observaciones_detalle: form.observaciones_detalle.trim() || null,
-        p_cajero: form.cajero.trim() || null,
-        p_supervisor: form.supervisor.trim() || null,
-        p_firma_url: firmaUrl,
-      });
+      const esEdicion = Boolean(reporteEnEdicion);
+      const parametros = esEdicion
+        ? {
+          p_reporte_id: reporteEnEdicion.id,
+          p_hora_ingreso: form.hora_ingreso || null,
+          p_saldo_inicio_dia: Number(form.saldo_inicio_dia) || 0,
+          p_ingresos_dia: Number(form.ingresos_dia) || 0,
+          p_saldo_final_dia: Number(form.saldo_final_dia) || 0,
+          p_obs_pollos_enfermos: form.obs_pollos_enfermos,
+          p_obs_pollos_pequenos: form.obs_pollos_pequenos,
+          p_obs_otros: form.obs_otros,
+          p_observaciones_detalle: form.observaciones_detalle.trim() || null,
+          p_cajero: form.cajero.trim() || null,
+          p_supervisor: form.supervisor.trim() || null,
+          p_firma_url: firmaUrl,
+        }
+        : {
+          p_sucursal_id: Number(form.sucursal_id),
+          p_fecha: form.fecha,
+          p_hora_ingreso: form.hora_ingreso || null,
+          p_saldo_inicio_dia: Number(form.saldo_inicio_dia) || 0,
+          p_ingresos_dia: Number(form.ingresos_dia) || 0,
+          p_saldo_final_dia: Number(form.saldo_final_dia) || 0,
+          p_pollos_vendidos_sistema: form.pollos_vendidos_sistema ? Number(form.pollos_vendidos_sistema) : null,
+          p_obs_pollos_enfermos: form.obs_pollos_enfermos,
+          p_obs_pollos_pequenos: form.obs_pollos_pequenos,
+          p_obs_otros: form.obs_otros,
+          p_observaciones_detalle: form.observaciones_detalle.trim() || null,
+          p_cajero: form.cajero.trim() || null,
+          p_supervisor: form.supervisor.trim() || null,
+          p_firma_url: firmaUrl,
+        };
+      const { error: err } = await supabase.rpc(
+        esEdicion ? 'actualizar_reporte_rosticero' : 'crear_reporte_rosticero',
+        parametros
+      );
       if (err) throw err;
-      setMensaje('Reporte guardado correctamente.');
-      setForm({
-        sucursal_id: '', fecha: new Date().toISOString().slice(0, 10), hora_ingreso: '',
-        saldo_inicio_dia: '', ingresos_dia: '', saldo_final_dia: '', pollos_vendidos_sistema: '',
-        obs_pollos_enfermos: false, obs_pollos_pequenos: false, obs_otros: false,
-        observaciones_detalle: '', cajero: '', supervisor: '',
-      });
+      setMensaje(esEdicion ? 'Reporte actualizado correctamente.' : 'Reporte guardado correctamente.');
+      setForm(formularioInicialRosticero());
+      setReporteEnEdicion(null);
       setFirma(null);
       setMostrarForm(false);
       setPagina(0);
@@ -188,46 +266,20 @@ export default function ReporteRosticero() {
     }
   };
 
-  const archivarReporte = async (id, archivado) => {
-    if (!puedeGestionarReportes) {
-      setError('Solo el rol rosticero puede administrar reportes.');
-      return;
-    }
+  const archivarReportePersonal = async (id, archivar) => {
     try {
       setProcesandoId(id);
-      await supabase.rpc('archivar_reporte_rosticero', {
-        p_reporte_id: id,
-        p_archivado: archivado,
-      });
-      setMensaje(archivado ? 'Reporte archivado.' : 'Reporte restaurado.');
+      if (archivar) await archivoPersonal.archivar(id);
+      else await archivoPersonal.restaurar(id);
+      setMensaje(archivar ? 'Reporte oculto solo para tu cuenta.' : 'Reporte restaurado en tu vista.');
       setPagina(0);
-      await cargar();
+      await cargar(0);
     } catch (err) {
-      setError(err.message || 'No se pudo archivar el reporte');
+      setError(err.message || 'No se pudo actualizar tu archivo personal.');
     } finally {
       setProcesandoId(null);
     }
   };
-
-  const eliminarReporte = async (id) => {
-    if (!puedeGestionarReportes) {
-      setError('Solo el rol rosticero puede administrar reportes.');
-      return;
-    }
-    if (!window.confirm('¿Eliminar definitivamente este reporte? Esta acción no se puede deshacer.')) return;
-    try {
-      setProcesandoId(id);
-      await supabase.rpc('eliminar_reporte_rosticero', { p_reporte_id: id });
-      setMensaje('Reporte eliminado.');
-      setPagina(0);
-      await cargar();
-    } catch (err) {
-      setError(err.message || 'No se pudo eliminar el reporte');
-    } finally {
-      setProcesandoId(null);
-    }
-  };
-
   const imprimirReporte = (reporte) => {
     const ventana = window.open('', '_blank', 'width=850,height=750');
     if (!ventana) {
@@ -326,6 +378,11 @@ export default function ReporteRosticero() {
             <AlertCircle size={16} /> {error}
           </div>
         )}
+        {archivoPersonal.error && (
+          <div className={`mb-4 rounded-xl border p-3 text-sm ${darkMode ? 'border-amber-500/40 bg-amber-950/30 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+            No se pudo cargar tu archivo personal. Ejecuta ARCHIVO_PERSONAL_HISTORIALES.sql en Supabase. {archivoPersonal.error}
+          </div>
+        )}
         {mensaje && (
           <div className={`mb-4 p-3 rounded-xl border text-sm font-medium ${darkMode ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-200' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>
             {mensaje}
@@ -336,25 +393,24 @@ export default function ReporteRosticero() {
           <div className={`text-sm ${muted}`}>
             <p>Reporte diario de pollos rostizados por sucursal.</p>
             <p className="mt-1 text-xs">
-              Vendidos (conteo) se calcula: total para hornear menos saldo final. Vendidos (sistema) es el dato que se anota manualmente para comparar.
+              Vendidos (conteo) se calcula: total para hornear menos saldo final. Vendidos (sistema) se sincroniza con la planilla diaria.
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {puedeVerArchivados && (
-              <button
-                onClick={() => {
-                  setVerArchivados((actual) => !actual);
-                  setPagina(0);
-                }}
-                className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition ${input}`}
-              >
-                {verArchivados ? 'Ver activos' : 'Ver archivados'}
-              </button>
-            )}
+            <button
+              onClick={() => {
+                setVerArchivadosPersonales((actual) => !actual);
+                setPagina(0);
+              }}
+              className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition ${input}`}
+            >
+              {verArchivadosPersonales ? 'Volver a mis reportes' : 'Mi papelera'}
+              {archivoPersonal.ids.size > 0 && ` (${archivoPersonal.ids.size})`}
+            </button>
             {puedeGestionarReportes && (
               <>
                 <button
-                  onClick={() => setMostrarForm(true)}
+                  onClick={abrirNuevoReporte}
                   className="flex items-center gap-2 rounded-xl bg-purple-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-purple-700"
                 >
                   <Plus size={16} /> Nuevo reporte
@@ -428,12 +484,14 @@ export default function ReporteRosticero() {
         {puedeGestionarReportes && mostrarForm && (
           <div className={`mb-6 rounded-2xl border p-5 ${card}`}>
             <div className="flex items-center justify-between mb-4">
-              <h2 className={`text-lg font-black ${strong}`}>Nuevo reporte diario</h2>
-              <button onClick={() => setMostrarForm(false)} className={`p-2 rounded-lg ${muted} hover:bg-slate-500/10`}>
+              <h2 className={`text-lg font-black ${strong}`}>
+                {reporteEnEdicion ? 'Editar reporte diario' : 'Nuevo reporte diario'}
+              </h2>
+              <button onClick={cancelarFormulario} className={`p-2 rounded-lg ${muted} hover:bg-slate-500/10`}>
                 <X size={18} />
               </button>
             </div>
-            <form onSubmit={crearReporte} className="space-y-4">
+            <form onSubmit={guardarReporte} className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <label className={`block text-xs font-semibold uppercase tracking-wider ${muted}`}>
                   Sucursal *
@@ -441,6 +499,7 @@ export default function ReporteRosticero() {
                     required
                     value={form.sucursal_id}
                     onChange={(e) => setForm({ ...form, sucursal_id: e.target.value })}
+                    disabled={Boolean(reporteEnEdicion)}
                     className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm normal-case ${input}`}
                   >
                     <option value="">Selecciona</option>
@@ -455,6 +514,7 @@ export default function ReporteRosticero() {
                     type="date" required
                     value={form.fecha}
                     onChange={(e) => setForm({ ...form, fecha: e.target.value })}
+                    disabled={Boolean(reporteEnEdicion)}
                     className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm normal-case ${input}`}
                   />
                 </label>
@@ -497,11 +557,16 @@ export default function ReporteRosticero() {
                   <label className={`block text-xs ${muted}`}>
                     Saldo final del día
                     <input
-                      type="number" min="0" step="1"
+                      type="number" min="0" max={totalPollosHornear} step="1"
                       value={form.saldo_final_dia}
                       onChange={(e) => setForm({ ...form, saldo_final_dia: e.target.value })}
                       className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm ${input}`}
                     />
+                    {pollosVendidos < 0 && (
+                      <span className="mt-1 block text-[11px] font-semibold text-rose-500">
+                        El saldo final supera el total para hornear.
+                      </span>
+                    )}
                   </label>
                 </div>
                 <div className="grid grid-cols-2 gap-3 mt-3">
@@ -514,11 +579,12 @@ export default function ReporteRosticero() {
                     <input
                       type="number" min="0" step="1"
                       value={form.pollos_vendidos_sistema}
-                      onChange={(e) => setForm({ ...form, pollos_vendidos_sistema: e.target.value })}
+                      placeholder="Se sincroniza al guardar"
+                      readOnly
                       className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm ${input}`}
                     />
                     <span className={`mt-1 block text-[11px] ${muted}`}>
-                      Anota aquí las ventas que muestra el sistema. Es un dato opcional de comparación.
+                      Se sincroniza automáticamente con la planilla diaria de ventas de esta sucursal.
                     </span>
                   </label>
                 </div>
@@ -586,7 +652,8 @@ export default function ReporteRosticero() {
               </div>
 
               <FirmaCanvas
-                titulo="Firma del responsable"
+                titulo={reporteEnEdicion ? 'Reemplazar firma (opcional)' : 'Firma del responsable'}
+                obligatoria={!reporteEnEdicion}
                 onCambio={(dataUrl) => {
                   setFirma(dataUrl);
                 }}
@@ -600,11 +667,23 @@ export default function ReporteRosticero() {
                     : 'border border-gray-300 text-gray-600',
                 }}
               />
+              {reporteEnEdicion?.firma_url && (
+                <div className="flex items-center gap-3">
+                  <img
+                    src={reporteEnEdicion.firma_url}
+                    alt="Firma guardada actualmente"
+                    className="h-16 max-w-48 rounded-lg border border-slate-300 bg-white object-contain p-1"
+                  />
+                  <span className={`text-xs ${muted}`}>
+                    Si no dibujas una firma nueva, se conservará esta.
+                  </span>
+                </div>
+              )}
 
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setMostrarForm(false)}
+                  onClick={cancelarFormulario}
                   className={`flex-1 rounded-xl border px-4 py-3 text-sm font-semibold ${input}`}
                 >
                   Cancelar
@@ -615,7 +694,7 @@ export default function ReporteRosticero() {
                   className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-purple-700 disabled:opacity-60"
                 >
                   {enviando ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle size={16} />}
-                  Guardar reporte
+                  {reporteEnEdicion ? 'Actualizar reporte' : 'Guardar reporte'}
                 </button>
               </div>
             </form>
@@ -732,39 +811,36 @@ export default function ReporteRosticero() {
                     >
                       <Printer size={14} />
                     </button>
-                    {puedeGestionarReportes && (
-                      <>
-                      {!verArchivados && (
-                        <button
-                          onClick={() => archivarReporte(r.id, true)}
-                          disabled={procesandoId === r.id}
-                          className={`p-2 rounded-lg ${muted} hover:text-amber-500 hover:bg-amber-500/10`}
-                          title="Archivar"
-                        >
-                          <Archive size={14} />
-                        </button>
-                      )}
-                      {verArchivados && (
-                        <>
-                          <button
-                            onClick={() => archivarReporte(r.id, false)}
-                            disabled={procesandoId === r.id}
-                            className={`p-2 rounded-lg ${muted} hover:text-emerald-500 hover:bg-emerald-500/10`}
-                            title="Restaurar"
-                          >
-                            <ArchiveRestore size={14} />
-                          </button>
-                          <button
-                            onClick={() => eliminarReporte(r.id)}
-                            disabled={procesandoId === r.id}
-                            className={`p-2 rounded-lg ${muted} hover:text-red-500 hover:bg-red-500/10`}
-                            title="Eliminar"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </>
-                      )}
-                      </>
+                    {puedeGestionarReportes && !verArchivadosPersonales && r.creado_por === usuario?.id && (
+                      <button
+                        type="button"
+                        onClick={() => editarReporte(r)}
+                        disabled={procesandoId === r.id}
+                        title="Modificar reporte"
+                        aria-label={`Modificar reporte de ${r.sucursales?.nombre || 'la sucursal'}`}
+                        className={`rounded-lg p-2 ${muted} hover:text-amber-500 hover:bg-amber-500/10 disabled:opacity-50`}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                    )}
+                    {verArchivadosPersonales ? (
+                      <button
+                        onClick={() => archivarReportePersonal(r.id, false)}
+                        disabled={procesandoId === r.id}
+                        className={`p-2 rounded-lg ${muted} hover:text-emerald-500 hover:bg-emerald-500/10`}
+                        title="Restaurar solo para mí"
+                      >
+                        <ArchiveRestore size={14} />
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => archivarReportePersonal(r.id, true)}
+                        disabled={procesandoId === r.id}
+                        className={`p-2 rounded-lg ${muted} hover:text-amber-500 hover:bg-amber-500/10`}
+                        title="Mover a mi papelera"
+                      >
+                        <Archive size={14} />
+                      </button>
                     )}
                   </div>
                 </div>
@@ -773,6 +849,7 @@ export default function ReporteRosticero() {
           </div>
         )}
       </div>
+
     </div>
   );
 }

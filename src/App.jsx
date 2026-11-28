@@ -6,7 +6,9 @@ export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <AppRouter />
+        <div className="app-glass-theme">
+          <AppRouter />
+        </div>
       </AuthProvider>
     </ThemeProvider>
   );

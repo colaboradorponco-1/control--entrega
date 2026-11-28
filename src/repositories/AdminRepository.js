@@ -200,16 +200,35 @@ export const adminRepository = {
 
   // Obtener resumen de despachos totales por sucursal
   async obtenerResumenDespachos() {
-    const { data, error } = await supabase
+    const campos = `
+      id,
+      pedido_id,
+      sucursal_id,
+      kilos,
+      unidades,
+      fecha,
+      creado_en,
+      transportista,
+      entregado_por_nombre,
+      observaciones,
+      foto_url,
+      firma_url,
+      fotos_extra,
+      sucursales ( nombre, sector )
+    `;
+    let { data, error } = await supabase
       .from('despacho_pollo')
-      .select(`
-        id,
-        kilos,
-        unidades,
-        fecha,
-        sucursales ( nombre, sector )
-      `)
+      .select(campos)
       .order('fecha', { ascending: false });
+
+    if (error && esColumnaFaltante(error.message)) {
+      const resultadoBasico = await supabase
+        .from('despacho_pollo')
+        .select('id, sucursal_id, kilos, unidades, fecha, sucursales ( nombre, sector )')
+        .order('fecha', { ascending: false });
+      data = resultadoBasico.data;
+      error = resultadoBasico.error;
+    }
 
     if (error) throw error;
     return data;
@@ -225,5 +244,22 @@ export const adminRepository = {
 
     if (error) throw error;
     return data?.[0] || null;
+  },
+
+  async obtenerInventariosSucursales(sucursalIds, hasta) {
+    if (!sucursalIds.length) return [];
+
+    const resultados = await Promise.all(sucursalIds.map((sucursalId) => supabase
+      .from('inventario_sucursal')
+      .select('sucursal_id, fecha, pollos_crudos, pollos_crudos_iniciales, pollos_recibidos, pollos_ingreso_manual, cerrado_en')
+      .eq('sucursal_id', sucursalId)
+      .lte('fecha', hasta)
+      .order('fecha', { ascending: false })
+      .limit(1)
+      .maybeSingle()));
+
+    const error = resultados.find((resultado) => resultado.error);
+    if (error) throw error.error;
+    return resultados.map((resultado) => resultado.data).filter(Boolean);
   }
 };

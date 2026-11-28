@@ -12,6 +12,7 @@ export default defineConfig({
       manifest: {
         name: 'Sistema Control Pollo',
         short_name: 'Control Pollo',
+        lang: 'es',
         description: 'Control de pedidos, despachos y recepción de pollo por sucursal.',
         start_url: '/',
         display: 'standalone',

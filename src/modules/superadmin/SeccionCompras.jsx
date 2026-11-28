@@ -1,7 +1,8 @@
 import { formatoBs, formatoNumero } from './planillaUtils';
-import { Archive, FileSpreadsheet, Loader2, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Archive, FileSpreadsheet, Plus, RotateCcw } from 'lucide-react';
 
 const COMPRAS_VACIAS = [];
+const PROVEEDORES_VACIOS = [];
 
 const METRICAS = [
   { campo: 'kilos', etiqueta: 'Kg.', decimales: 2 },
@@ -15,9 +16,9 @@ export default function SeccionCompras({
   reporte,
   compras = COMPRAS_VACIAS,
   proveedores,
-  proveedoresArchivados,
-  mostrarArchivadas,
-  onMostrarArchivadas,
+  proveedoresPersonales = PROVEEDORES_VACIOS,
+  mostrarPersonales = false,
+  onMostrarPersonales,
   filtroProveedor,
   onFiltroProveedor,
   oscuro,
@@ -26,9 +27,7 @@ export default function SeccionCompras({
   acciones,
   onIniciar,
   onEditarPlanilla,
-  onArchivar,
-  onRestaurar,
-  onEliminar,
+  onArchivarPersonal,
   procesando = false,
 }) {
   const borde = oscuro ? 'border-slate-800' : 'border-gray-200';
@@ -57,7 +56,7 @@ export default function SeccionCompras({
                 onChange={(evento) => onFiltroProveedor(evento.target.value)}
                 className={`rounded-lg border px-2.5 py-2 text-xs ${oscuro ? 'border-slate-700 bg-slate-950 text-white' : 'border-gray-300 bg-white text-gray-900'}`}
               >
-                <option value="todos">{mostrarArchivadas ? 'Todos archivados' : 'Todos con datos'}</option>
+                <option value="todos">Todos con datos</option>
                 {proveedores.map((proveedor) => (
                   <option key={proveedor.id} value={proveedor.id}>{proveedor.nombre}</option>
                 ))}
@@ -66,16 +65,18 @@ export default function SeccionCompras({
             <label className={`flex items-center gap-2 text-xs font-semibold ${muted}`}>
               Vista
               <select
-                value={mostrarArchivadas ? 'archivadas' : 'activas'}
-                onChange={(evento) => onMostrarArchivadas(evento.target.value === 'archivadas')}
+                value={mostrarPersonales ? 'personales' : 'activas'}
+                onChange={(evento) => {
+                  onMostrarPersonales(evento.target.value === 'personales');
+                }}
                 className={`rounded-lg border px-2.5 py-2 text-xs ${oscuro ? 'border-slate-700 bg-slate-950 text-white' : 'border-gray-300 bg-white text-gray-900'}`}
               >
                 <option value="activas">Activas</option>
-                <option value="archivadas">Archivadas ({proveedoresArchivados.length})</option>
+                <option value="personales">Mi papelera ({proveedoresPersonales.length})</option>
               </select>
             </label>
           </div>
-          {!mostrarArchivadas && (
+          {!mostrarPersonales && (
             <div className="flex flex-wrap items-center gap-2 lg:border-l lg:border-slate-700 lg:pl-3">
               <button
                 type="button"
@@ -90,30 +91,19 @@ export default function SeccionCompras({
         </div>
       </header>
 
-      {mostrarArchivadas ? (
-        proveedoresArchivados.length === 0 ? (
-          <p className={`px-4 py-6 text-sm ${muted}`}>No hay planillas archivadas para esta semana.</p>
+      {mostrarPersonales ? (
+        proveedoresPersonales.length === 0 ? (
+          <p className={`px-4 py-6 text-sm ${muted}`}>No tienes planillas de compras ocultas para esta semana.</p>
         ) : (
           <div className="overflow-x-auto p-3 md:p-4">
-            <table className="w-full min-w-[760px] text-sm">
+            <table className="w-full min-w-[600px] text-sm">
               <thead className={cabecera}>
-                <tr>
-                  {['Proveedor', 'Semana', 'Recibos', 'Total (Bs)', 'Acciones'].map((titulo) => (
-                    <th key={titulo} className="px-3 py-2 text-left font-semibold">{titulo}</th>
-                  ))}
-                </tr>
+                <tr>{['Proveedor', 'Semana', 'Recibos', 'Total (Bs)', 'Acción'].map((titulo) => <th key={titulo} className="px-3 py-2 text-left font-semibold">{titulo}</th>)}</tr>
               </thead>
               <tbody className={texto}>
-                {proveedoresArchivados.map((planilla) => {
-                  const recibos = compras.filter(
-                    (compra) => String(compra.proveedor_id) === String(planilla.proveedor_id),
-                  );
-                  const total = recibos.reduce(
-                    (suma, compra) => suma + Number(
-                      compra.total_monto ?? Number(compra.kilos || 0) * Number(compra.precio_por_kilo || 0),
-                    ),
-                    0,
-                  );
+                {proveedoresPersonales.map((planilla) => {
+                  const recibos = compras.filter((compra) => String(compra.proveedor_id) === String(planilla.proveedor_id));
+                  const total = recibos.reduce((suma, compra) => suma + Number(compra.total_monto ?? Number(compra.kilos || 0) * Number(compra.precio_por_kilo || 0)), 0);
                   return (
                     <tr key={`${planilla.proveedor_id}|${planilla.semana_inicio}`} className={`border-t ${borde}`}>
                       <td className="px-3 py-2 font-semibold">{planilla.nombre}</td>
@@ -121,24 +111,9 @@ export default function SeccionCompras({
                       <td className="px-3 py-2">{recibos.length}</td>
                       <td className="px-3 py-2">{formatoBs(total)}</td>
                       <td className="px-3 py-2">
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onRestaurar(planilla)}
-                            disabled={procesando}
-                            className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 px-2.5 py-1.5 text-xs font-semibold text-cyan-600 hover:bg-cyan-500/10"
-                          >
-                            <RotateCcw size={13} /> Restaurar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onEliminar(planilla)}
-                            disabled={procesando}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 px-2.5 py-1.5 text-xs font-semibold text-red-500 hover:bg-red-500/10"
-                          >
-                            <Trash2 size={13} /> Eliminar
-                          </button>
-                        </div>
+                        <button type="button" onClick={() => onArchivarPersonal(planilla, false)} disabled={procesando} className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 disabled:opacity-50">
+                          <RotateCcw size={13} /> Restaurar para mí
+                        </button>
                       </td>
                     </tr>
                   );
@@ -168,17 +143,15 @@ export default function SeccionCompras({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onArchivar({
+                    onClick={() => onArchivarPersonal({
                       proveedor_id: proveedor.id,
                       semana_inicio: semanaInicio,
-                    })}
+                    }, true)}
                     disabled={procesando}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold disabled:cursor-wait disabled:opacity-60 ${borde} ${muted} hover:bg-slate-500/10`}
+                    title="Ocultar solo para mí"
                   >
-                    {procesando
-                      ? <Loader2 size={14} className="animate-spin" />
-                      : <Archive size={14} />}
-                    {procesando ? 'Archivando...' : 'Archivar'}
+                    <Archive size={14} /> Ocultar para mí
                   </button>
                 </div>
               </div>

@@ -71,9 +71,15 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  IF NEW.estado = 'CANCELADO' AND v_rol = 'sucursal' THEN
+  IF NEW.estado = 'CANCELADO' AND v_rol = 'dueno' THEN
     IF OLD.estado <> 'PENDIENTE' THEN
-      RAISE EXCEPTION 'La sucursal solo puede cancelar el pedido mientras esta pendiente';
+      RAISE EXCEPTION 'Solo se pueden cancelar pedidos pendientes.';
+    END IF;
+    IF OLD.sucursal_id IS NULL
+       OR NOT public.get_user_es_dueno()
+       OR NOT (OLD.sucursal_id = ANY(public.get_user_sucursales_dueno())) THEN
+      RAISE EXCEPTION 'Solo puedes cancelar pedidos de tus sucursales asignadas.'
+        USING ERRCODE = '42501';
     END IF;
     RETURN NEW;
   END IF;
@@ -108,6 +114,10 @@ BEGIN
 END;
 $$;
 
+-- Retira el bloqueo antiguo de escritura; la aprobacion sigue protegida aparte.
+DROP TRIGGER IF EXISTS pedidos_impedir_escritura_superadmin ON public.pedidos;
+DROP FUNCTION IF EXISTS public.impedir_escritura_pedidos_superadmin();
+
 DROP TRIGGER IF EXISTS t_pedidos_guardar ON public.pedidos;
 CREATE TRIGGER t_pedidos_guardar
   BEFORE UPDATE ON public.pedidos
@@ -117,13 +127,17 @@ DROP POLICY IF EXISTS pedidos_archivar ON public.pedidos;
 CREATE POLICY pedidos_archivar ON public.pedidos
   FOR UPDATE TO authenticated
   USING (
-    (public.get_user_rol() = 'sucursal'
+    public.get_user_rol() = 'administrador'
+    OR public.get_user_es_superadmin()
+    OR (public.get_user_rol() = 'sucursal'
       AND sucursal_id = public.get_user_sucursal())
     OR (public.get_user_es_dueno()
       AND sucursal_id = ANY(public.get_user_sucursales_dueno()))
   )
   WITH CHECK (
-    (public.get_user_rol() = 'sucursal'
+    public.get_user_rol() = 'administrador'
+    OR public.get_user_es_superadmin()
+    OR (public.get_user_rol() = 'sucursal'
       AND sucursal_id = public.get_user_sucursal())
     OR (public.get_user_es_dueno()
       AND sucursal_id = ANY(public.get_user_sucursales_dueno()))

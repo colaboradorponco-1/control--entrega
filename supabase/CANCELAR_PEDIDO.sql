@@ -1,11 +1,14 @@
 -- ============================================================
 -- RPC: CANCELAR_PEDIDO
 -- ------------------------------------------------------------
--- Cancela un pedido (solo si esta PENDIENTE), registra el
--- motivo de la sucursal y avisa a todos los administradores.
+-- Cancela un pedido pendiente de una sucursal asignada al dueño,
+-- registra el motivo y avisa a los administradores.
 --
 -- Idempotente: se puede correr varias veces.
 -- ============================================================
+
+ALTER TABLE public.pedidos
+  ADD COLUMN IF NOT EXISTS motivo_rechazo TEXT;
 
 CREATE OR REPLACE FUNCTION public.cancelar_pedido(
   p_pedido_id INT,
@@ -22,33 +25,41 @@ DECLARE
   v_sucursal_nombre TEXT;
   v_origen_nombre   TEXT;
 BEGIN
+  IF auth.uid() IS NULL OR NOT public.get_user_es_dueno() THEN
+    RAISE EXCEPTION 'Solo un dueño activo puede cancelar pedidos.'
+      USING ERRCODE = '42501';
+  END IF;
+
   -- 1) Validar existencia y estado
   SELECT sucursal_id, estado
     INTO v_pedido_sucursal, v_pedido_estado
     FROM public.pedidos
-   WHERE id = p_pedido_id;
+   WHERE id = p_pedido_id
+   FOR UPDATE;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'El pedido no existe';
   END IF;
 
-  IF v_pedido_estado <> 'PENDIENTE' THEN
+  IF v_pedido_estado IS DISTINCT FROM 'PENDIENTE' THEN
     RAISE EXCEPTION 'Solo se pueden cancelar pedidos pendientes (estado actual: %)', v_pedido_estado;
   END IF;
 
-  -- 2) Validar permiso (sucursal propia o admin)
-  IF public.get_user_rol() IS DISTINCT FROM 'administrador'
-     AND v_pedido_sucursal IS DISTINCT FROM public.get_user_sucursal() THEN
-    RAISE EXCEPTION 'No tenes permiso para cancelar este pedido';
+  -- 2) Validar que el pedido pertenezca a una sucursal asignada al dueño.
+  IF v_pedido_sucursal IS NULL
+     OR NOT (v_pedido_sucursal = ANY(public.get_user_sucursales_dueno())) THEN
+    RAISE EXCEPTION 'Solo puedes cancelar pedidos de tus sucursales asignadas.'
+      USING ERRCODE = '42501';
   END IF;
 
-  IF p_motivo IS NULL OR btrim(p_motivo) = '' THEN
-    RAISE EXCEPTION 'Debes escribir el motivo de la cancelación';
+  IF p_motivo IS NULL OR length(btrim(p_motivo)) < 5 OR length(btrim(p_motivo)) > 500 THEN
+    RAISE EXCEPTION 'El motivo debe tener entre 5 y 500 caracteres.';
   END IF;
 
   -- 3) Cancelar
   UPDATE public.pedidos
      SET estado = 'CANCELADO',
+         motivo_rechazo = btrim(p_motivo),
          observaciones = COALESCE(observaciones, '') || E'\nMotivo cancelación: ' || btrim(p_motivo)
    WHERE id = p_pedido_id;
 
@@ -62,8 +73,8 @@ BEGIN
   )
   SELECT
     'PEDIDO_CANCELADO',
-    'Pedido #' || p_pedido_id || ' cancelado por sucursal',
-    'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre') || ' cancelo el pedido #' || p_pedido_id || '. Motivo: ' || p_motivo,
+    'Pedido #' || p_pedido_id || ' cancelado por su dueño',
+    'El dueño de ' || COALESCE(v_sucursal_nombre, 'la sucursal') || ' canceló el pedido #' || p_pedido_id || '. Motivo: ' || btrim(p_motivo),
     p_pedido_id,
     v_pedido_sucursal,
     v_sucursal_nombre,
@@ -72,10 +83,11 @@ BEGIN
     pu.usuario_id
   FROM public.perfiles_usuario pu
   JOIN public.roles r ON r.id = pu.rol_id
-  WHERE r.nombre = 'administrador'
+  WHERE r.nombre IN ('administrador', 'superadmin', 'superadministrador')
     AND pu.activo IS NOT FALSE;
 
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.cancelar_pedido(INT, TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.cancelar_pedido(INT, TEXT) TO authenticated;

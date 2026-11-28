@@ -33,7 +33,7 @@ DECLARE
   v_id INT;
   v_fotos TEXT[];
 BEGIN
-  IF public.get_user_rol() NOT IN ('despachador','administrador') THEN
+  IF public.get_user_rol() IS DISTINCT FROM 'despachador' THEN
     RAISE EXCEPTION 'Solo el despachador puede registrar la salida del pollo';
   END IF;
 
@@ -99,6 +99,10 @@ $$;
 GRANT EXECUTE ON FUNCTION public.despachar_pedido(
   INT, INT, NUMERIC, NUMERIC, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT[], NUMERIC, NUMERIC
 ) TO authenticated;
+
+REVOKE ALL ON FUNCTION public.despachar_pedido(
+  INT, INT, NUMERIC, NUMERIC, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT[], NUMERIC, NUMERIC
+) FROM PUBLIC, anon;
 
 NOTIFY pgrst, 'reload schema';
 

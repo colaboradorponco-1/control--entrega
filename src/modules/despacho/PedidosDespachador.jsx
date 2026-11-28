@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { rutasRepository } from '../../repositories/rutasRepository';
 import PedidosOperacion from '../../components/PedidosOperacion';
 import MapaRuta from '../../components/MapaRuta';
+import PanelNotificaciones from '../../components/PanelNotificaciones';
 import { Truck } from 'lucide-react';
 
 export default function PedidosDespachador() {
@@ -17,7 +18,7 @@ export default function PedidosDespachador() {
   const esDespachador = perfil?.roles?.nombre === 'despachador';
 
   useEffect(() => {
-    if (!navigator.geolocation) return undefined;
+    if (!esDespachador || !navigator.geolocation) return undefined;
     const id = navigator.geolocation.watchPosition(
       (pos) => {
         setPosicionActual([pos.coords.latitude, pos.coords.longitude]);
@@ -26,10 +27,10 @@ export default function PedidosDespachador() {
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
     );
     return () => navigator.geolocation.clearWatch(id);
-  }, []);
+  }, [esDespachador]);
 
   useEffect(() => {
-    if (!perfilId) return undefined;
+    if (!perfilId || !esDespachador) return undefined;
 
     let vigente = true;
     rutasRepository.listarAsignadasA(perfilId)
@@ -43,10 +44,23 @@ export default function PedidosDespachador() {
     return () => {
       vigente = false;
     };
-  }, [perfilId]);
+  }, [perfilId, esDespachador]);
 
   return (
     <>
+      {esDespachador && (
+        <div className="flex items-center justify-between border-b border-cyan-500/20 bg-slate-950 px-4 py-3 text-slate-100 md:px-8">
+          <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3">
+            <p className="text-sm font-bold text-cyan-200">Avisos y recibos de recepción</p>
+            <PanelNotificaciones
+              titulo="Recibos de recepción"
+              textoVacio="Todavía no hay recibos de recepción."
+              rutaBandeja="/notificaciones"
+              rutaPedido="/despacho"
+            />
+          </div>
+        </div>
+      )}
       {(rutas.length > 0 || errorRutas) && (
         <section className="border-b border-cyan-500/20 bg-slate-950 px-4 py-4 text-slate-100 md:px-8">
           <div className="mx-auto max-w-7xl">

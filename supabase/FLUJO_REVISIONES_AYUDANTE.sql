@@ -78,19 +78,38 @@ CREATE POLICY "Videos de revisiones: actualizacion por staff"
     )
   );
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1
-    FROM pg_constraint
-    WHERE conrelid = 'public.notificaciones'::regclass
-      AND conname = 'notificaciones_tipo_notificacion_check'
-  ) THEN
-    ALTER TABLE public.notificaciones
-      ADD CONSTRAINT notificaciones_tipo_notificacion_check
-      CHECK (tipo_notificacion IN ('INFO', 'REVISION', 'MULTA', 'ALERTA', 'REPORTE_ENTREGA', 'PEDIDO'));
-  END IF;
-END $$;
+-- El CHECK de tipo_notificacion se recrea con la lista COMPLETA de
+-- tipos que usa la app. Antes solo admitia 6 valores (INFO, REVISION,
+-- MULTA, ALERTA, REPORTE_ENTREGA, PEDIDO) y rechazaba OBSERVACION,
+-- REPORTE_ROSTICERO, PEDIDO_APROBADO, RECEPCION_FALTANTES... Con esa
+-- lista, esos INSERT fallaban y el aviso se perdia.
+-- Se borra primero para que re-correr este script no deje el CHECK
+-- viejo pegado.
+ALTER TABLE public.notificaciones
+  DROP CONSTRAINT IF EXISTS notificaciones_tipo_notificacion_check;
+
+UPDATE public.notificaciones
+   SET tipo_notificacion = 'INFO'
+ WHERE tipo_notificacion IS NULL
+    OR tipo_notificacion NOT IN (
+         'INFO', 'REVISION', 'MULTA', 'ALERTA', 'OBSERVACION',
+         'REPORTE_ENTREGA', 'REPORTE_ENTREGA_PENDIENTE_DUENO', 'REPORTE_ROSTICERO',
+         'PEDIDO', 'PEDIDO_PENDIENTE', 'PEDIDO_APROBADO', 'PEDIDO_EN_PREPARACION',
+         'PEDIDO_LISTO', 'PEDIDO_EN_CAMINO', 'PEDIDO_CANCELADO', 'PEDIDO_RECHAZADO',
+         'PEDIDO_ENTREGADO',
+         'RECEPCION_PEDIDO', 'RECEPCION_FALTANTES'
+       );
+
+ALTER TABLE public.notificaciones
+  ADD CONSTRAINT notificaciones_tipo_notificacion_check
+  CHECK (tipo_notificacion IN (
+           'INFO', 'REVISION', 'MULTA', 'ALERTA', 'OBSERVACION',
+           'REPORTE_ENTREGA', 'REPORTE_ENTREGA_PENDIENTE_DUENO', 'REPORTE_ROSTICERO',
+           'PEDIDO', 'PEDIDO_PENDIENTE', 'PEDIDO_APROBADO', 'PEDIDO_EN_PREPARACION',
+           'PEDIDO_LISTO', 'PEDIDO_EN_CAMINO', 'PEDIDO_CANCELADO', 'PEDIDO_RECHAZADO',
+           'PEDIDO_ENTREGADO',
+           'RECEPCION_PEDIDO', 'RECEPCION_FALTANTES'
+         ));
 
 CREATE INDEX IF NOT EXISTS revisiones_dueno_ayudante_estado_idx
   ON public.revisiones_dueno (ayudante_usuario_id, estado_flujo, creado_en DESC);

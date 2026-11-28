@@ -5,7 +5,7 @@ import App from './App.jsx'
 
 async function limpiarCacheObsoleto() {
   try {
-    const clave = 'mapa-entregas-retirado-20261104';
+    const clave = 'pedidos-evidencia-fix-20261112';
     if (localStorage.getItem('app-cache-version') === clave) return;
     if ('serviceWorker' in navigator) {
       const registros = await navigator.serviceWorker.getRegistrations();

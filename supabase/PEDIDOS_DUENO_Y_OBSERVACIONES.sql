@@ -70,6 +70,9 @@ BEGIN
   IF p_fecha < (now() AT TIME ZONE 'America/La_Paz')::DATE THEN
     RAISE EXCEPTION 'La fecha del pedido no puede estar en el pasado';
   END IF;
+  IF (now() AT TIME ZONE 'America/La_Paz')::TIME >= TIME '16:00' THEN
+    RAISE EXCEPTION 'Los pedidos normales se pueden registrar hasta las 16:00, hora de Bolivia';
+  END IF;
 
   INSERT INTO public.pedidos (sucursal_id, fecha, unidades, observaciones)
   VALUES (p_sucursal_id, p_fecha, p_unidades, NULLIF(btrim(p_observaciones), ''))

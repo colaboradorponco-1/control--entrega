@@ -5,7 +5,26 @@
 ALTER TABLE public.revisiones_dueno
   ADD COLUMN IF NOT EXISTS videos TEXT[] DEFAULT '{}';
 
--- 2. Actualizar RPC para incluir videos
+/*
+-- 2. Actualizar RPC: OBSOLETA - NO CORRER
+-- -----------------------------------------------------------------------------
+--  La definición de abajo quedó REEMPLAZADA por la de
+--  FLUJO_REVISIONES_AYUDANTE.sql (13 argumentos, con
+--  p_ayudante_usuario_id), que es la que usa la app.
+--
+--  Problemas que traía la versión vieja:
+--    - Buscaba al destinatario con LIMIT 1 SIN filtrar el rol ni el
+--      estado: el aviso podía terminar en la cuenta de un ayudante,
+--      un rosticero o un usuario desactivado.
+--    - No recibía p_ayudante_usuario_id, así que rompía el flujo de
+--      revisiones (el superadmin asigna, el ayudante manda la
+--      evidencia y el dueño la recibe).
+--    - Si se corre, deja una sobrecarga vieja junto a la nueva y la
+--      llamada de la app puede quedar ambigua.
+--
+--  Versión vigente:  supabase/FLUJO_REVISIONES_AYUDANTE.sql
+--  Limpieza de sobrantes: supabase/FIX_CREAR_REVISION_DUENO.sql
+
 CREATE OR REPLACE FUNCTION public.crear_revision_dueno(
   p_dueno_id BIGINT,
   p_titulo TEXT,
@@ -41,6 +60,7 @@ BEGIN
   RETURN v_id;
 END;
 $$;
+*/
 
 -- 3. Asegurar que el rol ayudante existe
 INSERT INTO public.roles (nombre) VALUES ('ayudante') ON CONFLICT (nombre) DO NOTHING;

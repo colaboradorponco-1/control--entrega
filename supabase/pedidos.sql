@@ -71,8 +71,8 @@ CREATE TRIGGER t_pedidos_touch
   BEFORE UPDATE ON public.pedidos
   FOR EACH ROW EXECUTE FUNCTION public.touch_actualizado();
 
--- Control de cambios permitidos segun el rol
--- La sucursal solo puede cancelar; no puede alterar lo pedido.
+-- Control de cambios permitidos segun el rol.
+-- El dueño cancela pedidos pendientes; la sucursal solo confirma recepciones.
 CREATE OR REPLACE FUNCTION public.guardar_pedido()
 RETURNS TRIGGER AS $$
 DECLARE
@@ -91,14 +91,27 @@ BEGIN
     RAISE EXCEPTION 'Solo el administrador puede modificar los datos de un pedido';
   END IF;
 
-  IF v_rol = 'sucursal' AND NEW.estado <> 'CANCELADO' THEN
+  IF v_rol = 'dueno' THEN
+    IF NEW.estado <> 'CANCELADO' OR OLD.estado <> 'PENDIENTE' THEN
+      RAISE EXCEPTION 'El dueño solo puede cancelar pedidos pendientes.';
+    END IF;
+    IF OLD.sucursal_id IS NULL
+       OR NOT public.get_user_es_dueno()
+       OR NOT (OLD.sucursal_id = ANY(public.get_user_sucursales_dueno())) THEN
+      RAISE EXCEPTION 'Solo puedes cancelar pedidos de tus sucursales asignadas.'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF v_rol = 'sucursal' THEN
     IF NEW.estado = 'ENTREGADO'
        AND EXISTS (
          SELECT 1 FROM public.pedido_recepciones r WHERE r.pedido_id = OLD.id
        ) THEN
       RETURN NEW;
     END IF;
-    RAISE EXCEPTION 'La sucursal solo puede cancelar el pedido';
+    RAISE EXCEPTION 'La sucursal no puede cancelar pedidos.';
   END IF;
 
   -- No se puede retroceder el estado
@@ -287,7 +300,7 @@ DECLARE
 BEGIN
   v_rol := public.get_user_rol();
 
-  IF v_rol NOT IN ('despachador','administrador') THEN
+  IF v_rol IS DISTINCT FROM 'despachador' THEN
     RAISE EXCEPTION 'Solo el despachador puede recoger el pedido';
   END IF;
 
@@ -345,7 +358,7 @@ CREATE POLICY pedidos_update ON public.pedidos
   USING (public.get_user_rol() IN ('administrador','operador_planta','despachador'))
   WITH CHECK (public.get_user_rol() IN ('administrador','operador_planta','despachador'));
 
--- Cancelar: la sucursal solo su pedido (el trigger impide cambiar otros datos)
+-- La sucursal puede actualizar pedidos propios; el trigger limita los estados permitidos.
 DROP POLICY IF EXISTS pedidos_cancelar ON public.pedidos;
 CREATE POLICY pedidos_cancelar ON public.pedidos
   FOR UPDATE TO authenticated

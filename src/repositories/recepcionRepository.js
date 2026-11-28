@@ -22,6 +22,8 @@ const CAMPOS_RECEPCION_COMPLETO = `
         firma_recepcion_url,
         entregado_por_nombre,
         recibido_por_nombre,
+        cantidad_lotes,
+        fotos_lote,
         fotos_extra,
         proveedores ( nombre )
       `;
@@ -42,11 +44,6 @@ const CAMPOS_RECEPCION_SIN_EVIDENCIA = `
         proveedores ( nombre )
       `;
 
-const esTablaArchivoNoInstalada = (error) => (
-  ['42P01', 'PGRST205'].includes(error?.code)
-  || /does not exist|schema cache/i.test(error?.message || '')
-);
-
 export const recepcionRepository = {
   // Obtener lista de proveedores para el selector del formulario
   async obtenerProveedores() {
@@ -54,7 +51,7 @@ export const recepcionRepository = {
   },
 
   // Historial de recepciones, con la evidencia de cada lote
-  async obtenerHistorialRecepciones({ soloHoy = false, desde, hasta, archivadas = false } = {}) {
+  async obtenerHistorialRecepciones({ soloHoy = false, desde, hasta } = {}) {
     const consultar = async (campos) => {
       let q = supabase
         .from('recepcion_pollo')
@@ -79,34 +76,8 @@ export const recepcionRepository = {
     }
 
     if (error) throw error;
-    if (!data?.length) {
-      const { error: errorArchivo } = await supabase
-        .from('recepciones_planta_archivadas')
-        .select('recepcion_id')
-        .limit(1);
-      if (errorArchivo && !esTablaArchivoNoInstalada(errorArchivo)) throw errorArchivo;
-      return { recepciones: [], archivoDisponible: !errorArchivo };
-    }
-
-    const { data: archivadasData, error: errorArchivo } = await supabase
-      .from('recepciones_planta_archivadas')
-      .select('recepcion_id')
-      .eq('archivado', true)
-      .in('recepcion_id', data.map((recepcion) => recepcion.id));
-    if (errorArchivo) {
-      if (!esTablaArchivoNoInstalada(errorArchivo)) throw errorArchivo;
-      return {
-        recepciones: archivadas ? [] : data.map((recepcion) => ({ ...recepcion, archivado: false })),
-        archivoDisponible: false,
-      };
-    }
-
-    const idsArchivados = new Set((archivadasData || []).map((registro) => registro.recepcion_id));
     return {
-      recepciones: data
-        .filter((recepcion) => idsArchivados.has(recepcion.id) === archivadas)
-        .map((recepcion) => ({ ...recepcion, archivado: idsArchivados.has(recepcion.id) })),
-      archivoDisponible: true,
+      recepciones: data || [],
     };
   },
 
@@ -120,22 +91,19 @@ export const recepcionRepository = {
     return this.obtenerRecepciones({ soloHoy: true });
   },
 
-  async cambiarArchivoRecepcion({ recepcionId, archivada }) {
-    const { error } = await supabase.rpc('archivar_recepcion_planta', {
-      p_recepcion_id: Number(recepcionId),
-      p_archivar: archivada,
-    });
-    if (error) throw error;
-  },
-
   // Registrar la llegada de un lote con foto y las dos firmas.
   // La base no acepta el lote si falta alguna de las tres.
   async registrarLote(datos) {
     const {
       numero_recibo, proveedor_id, kilos, unidades, precio_por_kilo,
-      observaciones, foto, firmaEntrega, firmaRecepcion, entregado_por, recibido_por,
-      fotosExtra, ubicacion,
+      observaciones, firmaEntrega, firmaRecepcion, entregado_por, recibido_por,
+      fotosExtra = [], fotosLote = [], cantidadLotes, ubicacion,
     } = datos;
+
+    if (fotosExtra.length > 14) throw new Error('Solo se permiten 14 fotos de observación');
+    if (fotosLote.length < 1 || fotosLote.length > 7) {
+      throw new Error('Adjunta entre 1 y 7 fotos del lote');
+    }
 
     // Cada archivo sube a una carpeta con el numero de recibo,
     // asi despues se encuentra todo de un lote junto.
@@ -143,13 +111,14 @@ export const recepcionRepository = {
 
     let rutas;
     let rutasExtra = [];
+    let rutasLote = [];
     try {
       rutas = await evidenciasRepository.subirVarias({
-        foto: foto && { archivo: foto, tipo: 'foto', referencia },
         firmaEntrega: firmaEntrega && { archivo: firmaEntrega, tipo: 'firma-entrega', referencia },
         firmaRecepcion: firmaRecepcion && { archivo: firmaRecepcion, tipo: 'firma-recepcion', referencia },
       });
       rutasExtra = await evidenciasRepository.subirFotosExtra(fotosExtra, referencia);
+      rutasLote = await evidenciasRepository.subirFotosLote(fotosLote, referencia);
     } catch (err) {
       throw new Error('No se pudo subir la evidencia: ' + (err.message || 'revisa tu conexión'), { cause: err });
     }
@@ -160,13 +129,15 @@ export const recepcionRepository = {
       p_kilos: Number(kilos),
       p_unidades: Number(unidades),
       p_precio_por_kilo: Number(precio_por_kilo),
-      p_foto_url: rutas.foto ?? null,
+      p_foto_url: rutasLote[0] ?? null,
       p_firma_entrega_url: rutas.firmaEntrega ?? null,
       p_firma_recepcion_url: rutas.firmaRecepcion ?? null,
       p_entregado_por: entregado_por?.trim() || null,
       p_observaciones: observaciones?.trim() || null,
       p_recibido_por: recibido_por?.trim() || null,
       p_fotos_extra: rutasExtra,
+      p_cantidad_lotes: Number(cantidadLotes),
+      p_fotos_lote: rutasLote,
       p_latitude: ubicacion?.lat ?? null,
       p_longitud: ubicacion?.longitude ?? null,
     };

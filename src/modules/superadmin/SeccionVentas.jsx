@@ -1,4 +1,4 @@
-import { Archive, Eye, LockKeyhole, Pencil, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { Archive, Eye, LockKeyhole, Pencil, Plus, RotateCcw, Save } from 'lucide-react';
 import CeldaNumero from './CeldaNumero';
 import { aISO, DIAS, formatoBs, formatoNumero, rangoSemana } from './planillaUtils';
 
@@ -8,6 +8,7 @@ const CAMPOS = [
   { clave: 'transacciones', etiqueta: 'Transacciones', decimales: false },
   { clave: 'unidades_entregadas', etiqueta: 'Unidades recibidas', decimales: false },
 ];
+const SEMANAS_PERSONALES_VACIAS = [];
 
 const formatearFechaHora = (valor) => {
   if (!valor) return '—';
@@ -29,10 +30,9 @@ export default function SeccionVentas({
   setCampo,
   oscuro,
   cerrada,
-  archivada,
   vistaVentas,
   semanasBandeja,
-  planillasArchivadas,
+  semanasPersonales = SEMANAS_PERSONALES_VACIAS,
   editando,
   procesando,
   guardando,
@@ -42,13 +42,9 @@ export default function SeccionVentas({
   onEditar,
   onGuardarSemana,
   onCerrar,
-  onArchivar,
-  onRestaurar,
-  onEliminar,
+  onArchivarPersonalSemana,
   onCambiarVista,
   onAbrirSemana,
-  onVerArchivada,
-  onVolverArchivadas,
   onCambiar,
 }) {
   const borde = oscuro ? 'border-slate-800' : 'border-gray-200';
@@ -82,8 +78,8 @@ export default function SeccionVentas({
           <h2 className={`text-base font-black ${texto}`}>
             {vistaVentas === 'bandeja'
               ? 'Bandeja de semanas guardadas'
-              : vistaVentas === 'archivadas'
-                ? 'Semanas de ventas archivadas'
+              : vistaVentas === 'personales'
+                  ? 'Mi papelera de ventas'
                 : '2. Control de Ventas por Sucursal'}
           </h2>
           <p className={`mt-0.5 text-xs ${muted}`}>
@@ -123,7 +119,7 @@ export default function SeccionVentas({
               >
                 <option value="trabajo">Semana de trabajo</option>
                 <option value="bandeja">Bandeja ({semanasBandeja.length})</option>
-                <option value="archivadas">Archivadas ({planillasArchivadas.length})</option>
+                <option value="personales">Mi papelera ({semanasPersonales.length})</option>
               </select>
             </label>
             {vistaVentas === 'bandeja' && (
@@ -136,7 +132,7 @@ export default function SeccionVentas({
                 <Plus size={15} /> Iniciar nueva semana
               </button>
             )}
-            {vistaVentas === 'trabajo' && !archivada && (
+            {vistaVentas === 'trabajo' && (
               <div className="flex flex-wrap items-center gap-2 lg:border-l lg:border-slate-700 lg:pl-3">
                 <button
                   type="button"
@@ -164,15 +160,6 @@ export default function SeccionVentas({
                 </button>
                 {acciones}
               </div>
-            )}
-            {archivada && (
-              <button
-                type="button"
-                onClick={onVolverArchivadas}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${boton}`}
-              >
-                Volver a archivadas
-              </button>
             )}
           </div>
         </div>
@@ -218,26 +205,14 @@ export default function SeccionVentas({
                         >
                           <Eye size={13} /> {semana.cerrada ? 'Ver semana' : 'Continuar semana'}
                         </button>
-                        {semana.cerrada && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => onArchivar(semana.semana_inicio)}
-                              disabled={procesando}
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50 ${boton}`}
-                            >
-                              <Archive size={13} /> Archivar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onEliminar(semana.semana_inicio)}
-                              disabled={procesando}
-                              className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 px-2.5 py-1.5 text-xs font-semibold text-red-500 hover:bg-red-500/10 disabled:opacity-50"
-                            >
-                              <Trash2 size={13} /> Eliminar
-                            </button>
-                          </>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => onArchivarPersonalSemana(semana.semana_inicio, true)}
+                          disabled={procesando}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50 ${boton}`}
+                        >
+                          <Archive size={13} /> Mover a mi papelera
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -246,54 +221,29 @@ export default function SeccionVentas({
             </table>
           </div>
         )
-      ) : vistaVentas === 'archivadas' ? (
-        planillasArchivadas.length === 0 ? (
-          <p className={`px-4 py-6 text-sm ${muted}`}>No hay plantillas de ventas archivadas.</p>
+      ) : vistaVentas === 'personales' ? (
+        semanasPersonales.length === 0 ? (
+          <p className={`px-4 py-6 text-sm ${muted}`}>No tienes semanas de ventas ocultas para esta cuenta.</p>
         ) : (
           <div className="overflow-x-auto p-3 md:p-4">
-            <table className="w-full min-w-[680px] text-sm">
+            <table className="w-full min-w-[600px] text-sm">
               <thead className={cabecera}>
-                <tr>
-                  {['Semana', 'Fecha y hora de archivado', 'Acciones'].map((titulo) => (
-                    <th key={titulo} className="px-3 py-2 text-left font-semibold">{titulo}</th>
-                  ))}
-                </tr>
+                <tr>{['Semana', 'Fecha y hora de guardado', 'Acción'].map((titulo) => <th key={titulo} className="px-3 py-2 text-left font-semibold">{titulo}</th>)}</tr>
               </thead>
               <tbody className={texto}>
-                {planillasArchivadas.map((planilla) => (
-                  <tr key={planilla.semana_inicio} className={`border-t ${borde}`}>
-                    <td className="px-3 py-2 font-semibold">
-                      {rangoSemana(new Date(`${planilla.semana_inicio}T00:00:00`))}
-                    </td>
+                {semanasPersonales.map((semana) => (
+                  <tr key={semana.semana_inicio} className={`border-t ${borde}`}>
+                    <td className="px-3 py-2 font-semibold">{rangoSemana(new Date(`${semana.semana_inicio}T00:00:00`))}</td>
+                    <td className="px-3 py-2">{formatearFechaHora(semana.guardada_en)}</td>
                     <td className="px-3 py-2">
-                      {formatearFechaHora(planilla.archivado_en)}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onVerArchivada(planilla.semana_inicio)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 px-2.5 py-1.5 text-xs font-semibold text-cyan-600 hover:bg-cyan-500/10"
-                        >
-                          <Eye size={13} /> Ver
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onRestaurar(planilla.semana_inicio)}
-                          disabled={procesando}
-                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 px-2.5 py-1.5 text-xs font-semibold text-cyan-600 hover:bg-cyan-500/10 disabled:opacity-50"
-                        >
-                          <RotateCcw size={13} /> Restaurar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onEliminar(planilla.semana_inicio)}
-                          disabled={procesando}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 px-2.5 py-1.5 text-xs font-semibold text-red-500 hover:bg-red-500/10 disabled:opacity-50"
-                        >
-                          <Trash2 size={13} /> Eliminar
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onArchivarPersonalSemana(semana.semana_inicio, false)}
+                        disabled={procesando}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50 ${boton}`}
+                      >
+                        <RotateCcw size={13} /> Restaurar para mí
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -303,11 +253,7 @@ export default function SeccionVentas({
         )
       ) : (
         <>
-          {archivada ? (
-            <p className="border-b border-cyan-500/30 bg-cyan-500/10 px-4 py-2 text-xs font-semibold text-cyan-700">
-              Semana archivada: solo lectura. Restáurala para volver a las planillas activas.
-            </p>
-          ) : cerrada && (
+          {cerrada && (
             <p className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-600">
               La plantilla tiene sucursales cerradas. Pulsa “Editar” para reabrirlas.
             </p>

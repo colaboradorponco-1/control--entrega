@@ -2,19 +2,24 @@ import { Fragment, useState, useEffect, useMemo, useCallback, useRef } from 'rea
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
+import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
 import { authRepository } from '../../repositories/AuthRepository';
+import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
 import { pedidosRepository } from '../../repositories/pedidosRepository';
 import { evidenciasRepository } from '../../repositories/evidenciasRepository';
 import { supabase } from '../../config/supabaseClient';
-import SeguimientoRepartidor from '../../components/SeguimientoRepartidor';
 import { exportarAExcel } from '../../utils/exportUtils';
+import { obtenerEstimacionPedido } from '../../utils/estimacionPedido';
 import { stockCrudoActualSucursal } from '../../utils/inventarioSucursal';
+import { puedeCrearPedidoHastaLas16 } from '../../utils/horarioPedidos';
+import { tipoDeAviso } from '../../utils/tipoAviso';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
+import ModalConfirmar from '../../components/ModalConfirmar';
 import {
-  ArrowLeft, LogOut, Sun, Moon, MapPin, Loader2, Crown,
-  TrendingUp, Boxes, AlertCircle, Search, Plus, X, ShoppingCart,
-  History, ChevronDown, ChevronUp, Camera, Archive, ArchiveRestore, Trash2,
-  Download, Ban, Copy, Clock, ChevronRight, FilterX, Truck, CheckCheck, Calendar, AlertTriangle, Eye, FileText, Video,
+  ArrowLeft, LogOut, Sun, Moon, MapPin, Loader2, Crown, Send,
+  Boxes, AlertCircle, Search, Plus, X, ShoppingCart,
+  History, ChevronDown, ChevronUp, Camera, Archive, ArchiveRestore,
+  Download, Copy, Clock, ChevronRight, FilterX, Truck, CheckCheck, Calendar, AlertTriangle, Eye, FileText, Video, Ban,
 } from 'lucide-react';
 
 const fechaHoyBolivia = () => {
@@ -26,17 +31,6 @@ const fechaHoyBolivia = () => {
   }).formatToParts(new Date());
   const parte = (tipo) => partes.find((item) => item.type === tipo)?.value;
   return `${parte('year')}-${parte('month')}-${parte('day')}`;
-};
-
-const mesBolivia = (fecha) => {
-  if (!fecha) return '';
-  const partes = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/La_Paz',
-    year: 'numeric',
-    month: '2-digit',
-  }).formatToParts(new Date(fecha));
-  const parte = (tipo) => partes.find((item) => item.type === tipo)?.value;
-  return `${parte('year')}-${parte('month')}`;
 };
 
 const ESTADOS_PROGRESO = ['PENDIENTE', 'APROBADO', 'EN_PREPARACION', 'LISTO', 'RECOGIDO', 'ENTREGADO'];
@@ -59,6 +53,7 @@ const ETIQUETA_ESTADO = {
   RECHAZADO: 'Rechazado',
 };
 const ETIQUETA_ESTADO_PRODUCTO = {
+  CONFORME: 'Todo me llegó bien',
   FRESCO: 'Fresco y refrigerado',
   TIBIO: 'Fresco, pero tibio',
   EMBALAJE: 'Embalaje dañado o húmedo',
@@ -89,6 +84,7 @@ export default function MisSucursalesDueno() {
   const navigate = useNavigate();
 
   const [pedidos, setPedidos] = useState([]);
+  const [ahoraEstimacion, setAhoraEstimacion] = useState(() => Date.now());
   const [cargando, setCargando] = useState(true);
   const [busqueda, setBusqueda] = useState('');
   const [error, setErrorRaw] = useState(null);
@@ -105,15 +101,15 @@ export default function MisSucursalesDueno() {
     return () => clearTimeout(t);
   }, [mensaje]);
 
+  useEffect(() => {
+    const intervalo = window.setInterval(() => setAhoraEstimacion(Date.now()), 30000);
+    return () => window.clearInterval(intervalo);
+  }, []);
+
   // Título de la pestaña con contador de pendientes.
   // Se define aquí con placeholder; el valor real viene de metricas (calculado más abajo).
 
   const [sucursales, setSucursales] = useState([]);
-  const [ventasSucursales, setVentasSucursales] = useState([]);
-  const [metasSucursal, setMetasSucursal] = useState({});
-  const [metasBorrador, setMetasBorrador] = useState({});
-  const [metaGuardandoId, setMetaGuardandoId] = useState(null);
-  const [mesMeta, setMesMeta] = useState(() => fechaHoyBolivia().slice(0, 7));
   const [inventariosSucursal, setInventariosSucursal] = useState({});
   const [inventariosRosticeroSucursal, setInventariosRosticeroSucursal] = useState({});
   const [mostrarPedido, setMostrarPedido] = useState(false);
@@ -127,19 +123,30 @@ export default function MisSucursalesDueno() {
   const [busquedaSucursal, setBusquedaSucursal] = useState('');
   const [disponibilidad, setDisponibilidad] = useState(null);
   const [cargandoDisponibilidad, setCargandoDisponibilidad] = useState(false);
-  const [filtroEstado, setFiltroEstado] = useState('TODOS');
+  const [filtroEstado, setFiltroEstado] = useState(
+    // Desde un aviso se abre el pedido exacto: no se filtra por
+    // estado, porque el pedido puede estar en cualquier etapa.
+    () => 'TODOS'
+  );
   const [filtroDesde, setFiltroDesde] = useState('');
   const [filtroHasta, setFiltroHasta] = useState('');
   const [filtroSucursal, setFiltroSucursal] = useState('TODAS');
-  const [verArchivados, setVerArchivados] = useState(false);
-  const [expandidoId, setExpandidoId] = useState(null);
+  const [verArchivadosPersonales, setVerArchivadosPersonales] = useState(false);
+  const [expandidoId, setExpandidoId] = useState(() => location.state?.pedidoId || null);
   const [procesandoId, setProcesandoId] = useState(null);
+  const [pedidoCancelacion, setPedidoCancelacion] = useState(null);
+  const [confirmar, setConfirmar] = useState(null);
+  const [procesandoConfirm, setProcesandoConfirm] = useState(false);
+  const [motivoCancelacion, setMotivoCancelacion] = useState('');
+  const [enviandoCancelacion, setEnviandoCancelacion] = useState(false);
+  const [enviandoReporteAdminId, setEnviandoReporteAdminId] = useState(null);
   const [fotoUrl, setFotoUrl] = useState(null);
   const [cargandoFoto, setCargandoFoto] = useState(false);
   // Ordenamiento de tabla: { col: keyof ORDEN_COLS, dir: 'asc'|'desc' }
   const [orden, setOrden] = useState({ col: 'id', dir: 'desc' });
-  // Conteo de archivados para el badge del botón
-  const [totalArchivados, setTotalArchivados] = useState(0);
+  const archivoPersonal = useArchivoPersonal(TIPOS_ARCHIVO_PERSONAL.PEDIDOS);
+  const { ids: pedidosArchivadosIds, cargando: cargandoArchivoPersonal } = archivoPersonal;
+  const pedidoAvisoProcesado = useRef(null);
 
   // ─── Revisiones y Multas (notificaciones del admin/superadministrador) ──────
   const [duenoId, setDuenoId] = useState(undefined);
@@ -199,6 +206,19 @@ export default function MisSucursalesDueno() {
     }
   };
 
+  const enviarReporteEntregaAlAdministrador = async (pedidoId) => {
+    try {
+      setEnviandoReporteAdminId(pedidoId);
+      await pedidosRepository.enviarReporteEntregaAlAdministrador(pedidoId);
+      setMensaje(`Observación del pedido #${pedidoId} enviada al administrador.`);
+      await cargar({ silencioso: true });
+    } catch (err) {
+      setError(err.message || 'No se pudo enviar la observación al administrador.');
+    } finally {
+      setEnviandoReporteAdminId(null);
+    }
+  };
+
   const abrirRevision = (rev) => {
     setRevisionSeleccionada(rev);
     marcarRevisionLeida(rev);
@@ -220,7 +240,6 @@ export default function MisSucursalesDueno() {
       setError(null);
       const todos = await pedidosRepository.listar();
       setPedidos(todos);
-      setTotalArchivados(todos.filter((p) => p.archivado).length);
     } catch (err) {
       setError(err.message || 'No se pudieron cargar los pedidos');
     } finally {
@@ -276,46 +295,10 @@ export default function MisSucursalesDueno() {
     try {
       const asignadas = await pedidosRepository.listarSucursalesParaPedidoDueno();
       setSucursales(asignadas);
-      if (asignadas.length) {
-        const hoy = fechaHoyBolivia();
-        const inicio = new Date(`${hoy}T12:00:00`);
-        inicio.setDate(inicio.getDate() - 6);
-        const { data, error: errorVentas } = await supabase
-          .from('planilla_ventas')
-          .select('fecha, sucursal_id, unidades, transacciones, importe_bs')
-          .gte('fecha', inicio.toISOString().slice(0, 10))
-          .lte('fecha', hoy)
-          .in('sucursal_id', asignadas.map((sucursal) => sucursal.id))
-          .order('fecha', { ascending: false });
-        if (errorVentas) throw errorVentas;
-        setVentasSucursales(data || []);
-      } else {
-        setVentasSucursales([]);
-      }
     } catch (err) {
       setError(err.message || 'No se pudieron cargar tus sucursales');
     }
   }, [setError]);
-
-  const cargarMetasSucursal = useCallback(async () => {
-    if (!sucursales.length) {
-      setMetasSucursal({});
-      return;
-    }
-    try {
-      const { data, error: err } = await supabase
-        .from('metas_sucursal')
-        .select('sucursal_id, meta_unidades')
-        .eq('mes', mesMeta)
-        .in('sucursal_id', sucursales.map((sucursal) => sucursal.id));
-      if (err) throw err;
-      const metas = Object.fromEntries((data || []).map((meta) => [meta.sucursal_id, Number(meta.meta_unidades) || 0]));
-      setMetasSucursal(metas);
-      setMetasBorrador(metas);
-    } catch (err) {
-      setError(err.message || 'No se pudieron cargar las metas mensuales');
-    }
-  }, [sucursales, mesMeta, setError]);
 
   const cargarInventariosSucursal = useCallback(async () => {
     if (!sucursales.length) {
@@ -335,7 +318,6 @@ export default function MisSucursalesDueno() {
           .from('reportes_rosticero')
           .select('sucursal_id, fecha, saldo_final_dia, creado_en')
           .eq('sucursal_id', sucursalId)
-          .eq('archivado', false)
           .order('fecha', { ascending: false })
           .order('creado_en', { ascending: false })
           .limit(1)
@@ -377,13 +359,10 @@ export default function MisSucursalesDueno() {
 
   useEffect(() => {
     if (!sucursales.length) return;
-    cargarMetasSucursal();
     cargarInventariosSucursal();
 
     const canal = supabase
-      .channel('dueno-metas-sucursal-rt')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'metas_sucursal' },
-        () => cargarMetasSucursal())
+      .channel('dueno-inventario-sucursal-rt')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'inventario_sucursal' },
         () => cargarInventariosSucursal())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reportes_rosticero' },
@@ -391,40 +370,20 @@ export default function MisSucursalesDueno() {
       .subscribe();
 
     return () => { supabase.removeChannel(canal); };
-  }, [sucursales, mesMeta, cargarMetasSucursal, cargarInventariosSucursal]);
-
-  const guardarMetaSucursal = async (sucursalId) => {
-    const metaUnidades = Number(metasBorrador[sucursalId]);
-    if (!Number.isInteger(metaUnidades) || metaUnidades < 0) {
-      setError('La meta mensual debe ser un número entero igual o mayor que cero.');
-      return;
-    }
-    try {
-      setMetaGuardandoId(sucursalId);
-      const { error: err } = await supabase.rpc('guardar_meta_sucursal', {
-        p_sucursal_id: sucursalId,
-        p_mes: mesMeta,
-        p_meta_unidades: metaUnidades,
-        p_meta_kilos: null,
-      });
-      if (err) throw err;
-      setMetasSucursal((actuales) => ({ ...actuales, [sucursalId]: metaUnidades }));
-      setMetasBorrador((actuales) => ({ ...actuales, [sucursalId]: metaUnidades }));
-      setMensaje('Meta mensual guardada.');
-    } catch (err) {
-      setError(err.message || 'No se pudo guardar la meta mensual');
-    } finally {
-      setMetaGuardandoId(null);
-    }
-  };
+  }, [sucursales, cargarInventariosSucursal]);
 
   const esDueño = perfil?.roles?.nombre === 'dueno';
   const sinVinculo = esDueño && duenoId === null;
   const hoy = fechaHoyBolivia();
+  const horarioPedidosAbierto = puedeCrearPedidoHastaLas16(ahoraEstimacion);
 
   // ─── Crear pedido ────────────────────────────────────────────────────────────
   const crearPedido = async (e) => {
     e.preventDefault();
+    if (!puedeCrearPedidoHastaLas16()) {
+      setError('El plazo para pedidos normales de hoy cerró a las 16:00, hora de Bolivia. Podrás registrar uno mañana.');
+      return;
+    }
     const sucursalId = Number(formPedido.sucursal_id);
     const unidades = Number(formPedido.unidades);
     if (!Number.isInteger(sucursalId) || sucursalId <= 0 || !Number.isInteger(unidades) || unidades <= 0) {
@@ -437,6 +396,10 @@ export default function MisSucursalesDueno() {
     }
     if (formPedido.fecha < hoy) {
       setError('La fecha del pedido no puede estar en el pasado.');
+      return;
+    }
+    if (excedeDisponible) {
+      setError(`Solo hay ${unidadesDisponibles} unidades disponibles en planta.`);
       return;
     }
     try {
@@ -452,26 +415,11 @@ export default function MisSucursalesDueno() {
       setError(null);
       setMensaje('✓ Pedido enviado a la planta. Ya aparece en el seguimiento.');
       await cargar();
+      await cargarDisponibilidad();
     } catch (err) {
       setError(err.message || 'No se pudo enviar el pedido');
     } finally {
       setEnviandoPedido(false);
-    }
-  };
-
-  // ─── Cancelar pedido (solo PENDIENTE) ────────────────────────────────────────
-  const [cancelandoId, setCancelandoId] = useState(null);
-  const cancelarPedido = async (pedido) => {
-    if (!window.confirm(`¿Cancelar el pedido #${pedido.id} para ${pedido.sucursales?.nombre || 'la sucursal'}? Esta acción no se puede deshacer.`)) return;
-    try {
-      setCancelandoId(pedido.id);
-      await pedidosRepository.cancelar(pedido.id);
-      setMensaje(`Pedido #${pedido.id} cancelado.`);
-      await cargar({ silencioso: true });
-    } catch (err) {
-      setError(err.message || 'No se pudo cancelar el pedido');
-    } finally {
-      setCancelandoId(null);
     }
   };
 
@@ -488,6 +436,31 @@ export default function MisSucursalesDueno() {
     setMensaje('');
     setMostrarPedido(true);
     cargarDisponibilidad();
+  };
+
+  const cancelarPedido = async (pedido, motivo) => {
+    const motivoLimpio = String(motivo || '').trim();
+    if (pedido.estado !== 'PENDIENTE') {
+      setError('Solo puedes cancelar pedidos pendientes.');
+      return;
+    }
+    if (motivoLimpio.length < 5) {
+      setError('Escribe el motivo de la cancelación (mínimo 5 caracteres).');
+      return;
+    }
+    try {
+      setEnviandoCancelacion(true);
+      await pedidosRepository.cancelar(pedido.id, motivoLimpio);
+      setPedidoCancelacion(null);
+      setMotivoCancelacion('');
+      setMensaje(`Pedido #${pedido.id} cancelado.`);
+      await cargar({ silencioso: true });
+    } catch (err) {
+      setPedidoCancelacion(null);
+      setError(err.message || 'No se pudo cancelar el pedido.');
+    } finally {
+      setEnviandoCancelacion(false);
+    }
   };
 
   // ─── Abrir nuevo pedido vacío ─────────────────────────────────────────────────
@@ -516,34 +489,19 @@ export default function MisSucursalesDueno() {
     cargarDisponibilidad();
   }, [hoy, setError, setMensaje, cargarDisponibilidad]);
 
-  // ─── Archivar / restaurar ────────────────────────────────────────────────────
   const archivarPedido = async (pedido) => {
-    const accion = verArchivados ? 'restaurar' : 'archivar';
-    if (!window.confirm(`¿${accion.charAt(0).toUpperCase() + accion.slice(1)} el pedido #${pedido.id}?`)) return;
+    const archivar = !archivoPersonal.ids.has(String(pedido.id));
     try {
       setProcesandoId(pedido.id);
-      await pedidosRepository.archivar(pedido.id, !verArchivados);
-      setMensaje(verArchivados
-        ? `Pedido #${pedido.id} restaurado al historial.`
-        : `Pedido #${pedido.id} archivado.`);
+      if (archivar) await archivoPersonal.archivar(pedido.id);
+      else await archivoPersonal.restaurar(pedido.id);
+      setMensaje(archivar
+        ? `Pedido #${pedido.id} enviado a tu papelera personal.`
+        : `Pedido #${pedido.id} restaurado en tu bandeja.`);
+      setVerArchivadosPersonales(archivar);
       setExpandidoId(null);
-      await cargar({ silencioso: true });
     } catch (err) {
-      setError(err.message || 'No se pudo archivar el pedido');
-    } finally {
-      setProcesandoId(null);
-    }
-  };
-
-  const eliminarPedido = async (pedido) => {
-    if (!window.confirm(`¿Borrar definitivamente el pedido #${pedido.id}? Esta acción no se puede deshacer.`)) return;
-    try {
-      setProcesandoId(pedido.id);
-      await pedidosRepository.eliminarArchivado(pedido.id);
-      setMensaje(`Pedido #${pedido.id} eliminado.`);
-      await cargar({ silencioso: true });
-    } catch (err) {
-      setError(err.message || 'No se pudo eliminar el pedido');
+      setError(err.message || 'No se pudo actualizar tu papelera personal.');
     } finally {
       setProcesandoId(null);
     }
@@ -562,8 +520,10 @@ export default function MisSucursalesDueno() {
 
   // ─── Datos derivados ──────────────────────────────────────────────────────────
   const visibles = useMemo(
-    () => pedidos.filter((p) => Boolean(p.archivado) === verArchivados),
-    [pedidos, verArchivados]
+    () => pedidos.filter((pedido) => (
+      archivoPersonal.ids.has(String(pedido.id)) === verArchivadosPersonales
+    )),
+    [archivoPersonal.ids, pedidos, verArchivadosPersonales]
   );
 
   const filtrados = useMemo(() => {
@@ -589,27 +549,27 @@ export default function MisSucursalesDueno() {
     return orden.dir === 'asc' ? ordenados.reverse() : ordenados;
   }, [visibles, busqueda, filtroEstado, filtroSucursal, filtroDesde, filtroHasta, orden]);
 
-  const resumenSucursales = useMemo(() => {
-    const mapa = new Map();
-    for (const p of visibles) {
-      const clave = p.sucursal_id;
-      const item = mapa.get(clave) || {
-        id: clave,
-        nombre: p.sucursales?.nombre || `Sucursal ${clave}`,
-        pedidos: 0, unidades: 0, kilos: 0, pendientes: 0, porRecibir: 0, sinReporte: 0,
-      };
-      item.pedidos += 1;
-      item.unidades += parseInt(p.unidades, 10) || 0;
-      item.kilos += parseFloat(p.kilos_despachados) || 0;
-      if (!ESTADOS_FINALES.includes(p.estado)) item.pendientes += 1;
-      // En camino y todavia sin recepcion: la sucursal debe confirmar.
-      if (p.estado === 'RECOGIDO' && !p.pedido_recepciones?.length) item.porRecibir += 1;
-      // Entregado pero sin reporte de entrega de la sucursal.
-      if (p.estado === 'ENTREGADO' && p.pedido_recepciones?.length && !p.reporte_entrega) item.sinReporte += 1;
-      mapa.set(clave, item);
-    }
-    return [...mapa.values()].sort((a, b) => b.pedidos - a.pedidos);
-  }, [visibles]);
+  useEffect(() => {
+    const pedidoId = location.state?.pedidoId;
+    if (!pedidoId || cargando || cargandoArchivoPersonal || pedidoAvisoProcesado.current === String(pedidoId)) return;
+    pedidoAvisoProcesado.current = String(pedidoId);
+    setFiltroEstado('TODOS');
+    setFiltroSucursal('TODAS');
+    setFiltroDesde('');
+    setFiltroHasta('');
+    setBusqueda('');
+    setVerArchivadosPersonales(pedidosArchivadosIds.has(String(pedidoId)));
+    setExpandidoId(pedidoId);
+  }, [cargando, cargandoArchivoPersonal, location.state?.pedidoId, pedidosArchivadosIds]);
+
+  useEffect(() => {
+    const pedidoId = location.state?.pedidoId;
+    if (!pedidoId || cargando || !filtrados.some((pedido) => String(pedido.id) === String(pedidoId))) return;
+    document.getElementById(`pedido-${pedidoId}`)?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'center',
+    });
+  }, [cargando, filtrados, location.state?.pedidoId]);
 
   const metricas = useMemo(() => {
     const num = (v) => parseFloat(v) || 0;
@@ -621,6 +581,9 @@ export default function MisSucursalesDueno() {
       porRecibir: visibles.filter((p) => p.estado === 'RECOGIDO' && !p.pedido_recepciones?.length).length,
       sinReporte: visibles.filter(
         (p) => p.estado === 'ENTREGADO' && p.pedido_recepciones?.length && !p.reporte_entrega
+      ).length,
+      reportesPorEnviar: visibles.filter(
+        (p) => p.reporte_entrega && !p.reporte_entrega.enviado_admin_en
       ).length,
     };
   }, [visibles]);
@@ -646,22 +609,6 @@ export default function MisSucursalesDueno() {
     return { stock, disponibles, pct, estado, faltan: Math.max(totalMinimo - stock, 0) };
   }, [disponibilidad, totalMinimo]);
 
-  const unidadesRecibidasMes = useMemo(() => {
-    const porSucursal = new Map();
-    for (const pedido of pedidos) {
-      if (pedido.estado !== 'ENTREGADO') continue;
-      for (const recepcion of pedido.pedido_recepciones || []) {
-        if (mesBolivia(recepcion.recibido_en) !== mesMeta) continue;
-        const sucursalId = Number(pedido.sucursal_id);
-        porSucursal.set(
-          sucursalId,
-          (porSucursal.get(sucursalId) || 0) + (Number(recepcion.unidades_recibidas) || 0),
-        );
-      }
-    }
-    return porSucursal;
-  }, [pedidos, mesMeta]);
-
   // Título de pestaña con pendientes
   useEffect(() => {
     const titulo = metricas.pendientes > 0
@@ -671,47 +618,6 @@ export default function MisSucursalesDueno() {
     return () => { document.title = 'Control Pollo'; };
   }, [metricas.pendientes]);
 
-  // ─── KPIs comparativos (mes actual vs. mes anterior) ──────────────────────
-  const kpisComparativos = useMemo(() => {
-    const ahora = new Date();
-    const inicioMesActual = new Date(ahora.getFullYear(), ahora.getMonth(), 1);
-    const inicioMesAnterior = new Date(ahora.getFullYear(), ahora.getMonth() - 1, 1);
-    const finMesAnterior = new Date(ahora.getFullYear(), ahora.getMonth(), 0);
-
-    const filtrarPorRango = (lista, desde, hasta) =>
-      lista.filter((p) => {
-        const fecha = p.fecha || (p.creado_en ? p.creado_en.slice(0, 10) : '');
-        if (!fecha) return false;
-        return fecha >= desde.toISOString().slice(0, 10) && fecha <= hasta.toISOString().slice(0, 10);
-      });
-
-    const mesActual = filtrarPorRango(visibles, inicioMesActual, ahora);
-    const mesAnterior = filtrarPorRango(visibles, inicioMesAnterior, finMesAnterior);
-
-    const calc = (lista) => ({
-      pedidos: lista.length,
-      unidades: lista.reduce((a, p) => a + (parseInt(p.unidades) || 0), 0),
-      kilos: lista.reduce((a, p) => a + (parseFloat(p.kilos_despachados) || 0), 0),
-      pendientes: lista.filter((p) => !ESTADOS_FINALES.includes(p.estado)).length,
-    });
-
-    const actual = calc(mesActual);
-    const anterior = calc(mesAnterior);
-
-    const variacion = (valActual, valAnterior) => {
-      if (valAnterior === 0) return valActual > 0 ? 100 : 0;
-      return Math.round(((valActual - valAnterior) / valAnterior) * 100);
-    };
-
-    return {
-      actual,
-      anterior,
-      variacionPedidos: variacion(actual.pedidos, anterior.pedidos),
-      variacionUnidades: variacion(actual.unidades, anterior.unidades),
-      variacionKilos: variacion(actual.kilos, anterior.kilos),
-      variacionPendientes: variacion(actual.pendientes, anterior.pendientes),
-    };
-  }, [visibles]);
   // ─── Atajos de teclado ───────────────────────────────────────────────────────
   useEffect(() => {
     const manejarTecla = (e) => {
@@ -737,84 +643,6 @@ export default function MisSucursalesDueno() {
     return () => document.removeEventListener('keydown', manejarTecla);
   }, [esDueño, sinVinculo, sucursales.length, mostrarPedido, abrirNuevoPedido]);
 
-  // ─── Scorecard de sucursales ────────────────────────────────────────────────
-  const scorecardSucursales = useMemo(() => {
-    const mapa = new Map();
-    for (const p of visibles) {
-      const clave = p.sucursal_id;
-      const item = mapa.get(clave) || {
-        id: clave,
-        nombre: p.sucursales?.nombre || `Sucursal ${clave}`,
-        total: 0,
-        entregados: 0,
-        aTiempo: 0,
-        conFaltantes: 0,
-        tiempoRecepcion: [],
-        unidades: 0,
-        kilos: 0,
-      };
-      item.total += 1;
-      item.unidades += parseInt(p.unidades, 10) || 0;
-      item.kilos += parseFloat(p.kilos_despachados) || 0;
-      if (p.estado === 'ENTREGADO') {
-        item.entregados += 1;
-        if (p.fecha && p.creado_en) {
-          const fechaReq = new Date(p.fecha);
-          const fechaEntrega = new Date(p.actualizado_en || p.creado_en);
-          if (fechaEntrega <= fechaReq) item.aTiempo += 1;
-        }
-        const recepcion = p.pedido_recepciones?.[0];
-        if (recepcion?.faltantes > 0) item.conFaltantes += 1;
-        if (recepcion?.recibido_en && p.creado_en) {
-          const ms = new Date(recepcion.recibido_en) - new Date(p.creado_en);
-          item.tiempoRecepcion.push(ms / (1000 * 60 * 60)); // horas
-        }
-      }
-      mapa.set(clave, item);
-    }
-    return [...mapa.values()]
-      .map((s) => ({
-        ...s,
-        pctEntregas: s.total > 0 ? Math.round((s.entregados / s.total) * 100) : 0,
-        pctATiempo: s.entregados > 0 ? Math.round((s.aTiempo / s.entregados) * 100) : 0,
-        pctFaltantes: s.entregados > 0 ? Math.round((s.conFaltantes / s.entregados) * 100) : 0,
-        tiempoPromedio: s.tiempoRecepcion.length > 0
-          ? (s.tiempoRecepcion.reduce((a, b) => a + b, 0) / s.tiempoRecepcion.length).toFixed(1)
-          : '—',
-        score: s.total > 0
-          ? Math.round((s.entregados / s.total) * 40 + (s.aTiempo / Math.max(s.entregados, 1)) * 40 - (s.conFaltantes / Math.max(s.entregados, 1)) * 20)
-          : 0,
-      }))
-      .sort((a, b) => b.score - a.score);
-  }, [visibles]);
-
-  // ─── Tendencia de consumo (por semana) ───────────────────────────────────────
-  const tendenciaConsumo = useMemo(() => {
-    const semanas = new Map();
-    for (const p of visibles) {
-      const fecha = p.fecha || (p.creado_en ? p.creado_en.slice(0, 10) : '');
-      if (!fecha) continue;
-      const d = new Date(fecha);
-      const inicioSemana = new Date(d);
-      inicioSemana.setDate(d.getDate() - d.getDay());
-      const clave = inicioSemana.toISOString().slice(0, 10);
-      const item = semanas.get(clave) || { semana: clave, unidades: 0, kilos: 0, pedidos: 0 };
-      item.unidades += parseInt(p.unidades, 10) || 0;
-      item.kilos += parseFloat(p.kilos_despachados) || 0;
-      item.pedidos += 1;
-      semanas.set(clave, item);
-    }
-    return [...semanas.values()].sort((a, b) => a.semana.localeCompare(b.semana)).slice(-8);
-  }, [visibles]);
-
-  // ─── Costo por unidad (kg/unidad) ────────────────────────────────────────────
-  const costoPorUnidad = useMemo(() => {
-    const entregados = visibles.filter((p) => p.estado === 'ENTREGADO' && p.kilos_despachados && p.unidades);
-    if (entregados.length === 0) return null;
-    const totalKilos = entregados.reduce((a, p) => a + (parseFloat(p.kilos_despachados) || 0), 0);
-    const totalUnidades = entregados.reduce((a, p) => a + (parseInt(p.unidades) || 0), 0);
-    return totalUnidades > 0 ? (totalKilos / totalUnidades).toFixed(2) : null;
-  }, [visibles]);
   // ─── Alerta de stock predictivo ─────────────────────────────────────────────
   const stockPredictivo = useMemo(() => {
     if (!disponibilidad || totalMinimo <= 0) return null;
@@ -928,7 +756,9 @@ export default function MisSucursalesDueno() {
   }, [pedidos]);
   const [vistaCalendario, setVistaCalendario] = useState(false);
   const [vistaPanel, setVistaPanel] = useState(
-    () => location.state?.seccionInicial || 'pedidos',
+    () => ['inventario', 'revisiones'].includes(location.state?.seccionInicial)
+      ? location.state.seccionInicial
+      : 'pedidos',
   );
   const calendarioMes = useMemo(() => {
     const ahora = new Date();
@@ -1036,25 +866,6 @@ export default function MisSucursalesDueno() {
       headStyles: { fillColor: [124, 58, 237] },
     });
 
-    const yFinal = doc.lastAutoTable.finalY + 10;
-    doc.setFontSize(12);
-    doc.text('Scorecard de Sucursales', 14, yFinal);
-    const scoreFilas = scorecardSucursales.map((s) => [
-      s.nombre,
-      String(s.score),
-      s.pctEntregas + '%',
-      s.pctATiempo + '%',
-      s.pctFaltantes + '%',
-      s.tiempoPromedio + 'h',
-    ]);
-    autoTable(doc, {
-      head: [['Sucursal', 'Score', 'Entregas', 'A tiempo', 'Faltantes', 'Tiempo prom.']],
-      body: scoreFilas,
-      startY: yFinal + 6,
-      styles: { fontSize: 8 },
-      headStyles: { fillColor: [124, 58, 237] },
-    });
-
     doc.save('reporte-pedidos-' + new Date().toISOString().slice(0, 10) + '.pdf');
   };
 
@@ -1072,7 +883,7 @@ export default function MisSucursalesDueno() {
       'Observaciones entrega': p.reporte_entrega?.observaciones_entrega || '—',
       'Motivo rechazo': p.motivo_rechazo || '—',
     }));
-    const sufijo = verArchivados ? 'archivados' : 'activos';
+    const sufijo = verArchivadosPersonales ? 'papelera-personal' : 'activos';
     exportarAExcel(filas, `pedidos-${sufijo}-${new Date().toISOString().slice(0, 10)}`);
   };
 
@@ -1080,19 +891,24 @@ export default function MisSucursalesDueno() {
   return (
     <div className={`min-h-screen ${darkMode ? 'bg-slate-950 text-slate-200' : 'bg-gray-50 text-gray-800'}`}>
       <header className={`${card} border-b sticky top-0 z-30`}>
-        <div className="max-w-7xl mx-auto px-4 md:px-6 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 flex-1">
-            <Crown size={20} className="text-amber-500" />
-            <h1 className={`font-black tracking-tight ${strong}`}>{t('titulo')}</h1>
+        <div className="max-w-7xl mx-auto px-4 md:px-6 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+          <div className="flex min-w-0 w-full sm:w-auto sm:flex-1 items-center gap-2">
+            <Crown size={20} className="shrink-0 text-amber-500" />
+            <h1 className={`whitespace-nowrap text-base sm:text-lg font-black tracking-tight ${strong}`}>{t('titulo')}</h1>
           </div>
+          <div className="flex w-full sm:w-auto flex-nowrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2">
           <button onClick={() => navigate('/panel')} className={`p-2.5 rounded-xl border transition ${input}`} aria-label="Volver al panel">
             <ArrowLeft size={18} />
           </button>
           <PanelNotificaciones
             rutaPedido="/mis-sucursales"
-            rutaBandeja="/mis-sucursales/avisos"
+            rutaBandeja="/notificaciones"
             alAbrirAviso={(aviso) => {
-              const tipo = String(aviso.tipo || aviso.tipo_notificacion || '').toUpperCase();
+              const tipo = tipoDeAviso(aviso);
+              if (tipo === 'REPORTE_ENTREGA_PENDIENTE_DUENO') {
+                setFiltroEstado('ENTREGADO');
+                setExpandidoId(aviso.pedido_id || null);
+              }
               setVistaPanel(
                 ['MULTA', 'REVISION', 'OBSERVACION', 'ALERTA', 'INFO'].includes(tipo)
                   ? 'revisiones'
@@ -1130,6 +946,7 @@ export default function MisSucursalesDueno() {
           <button onClick={() => authRepository.logout()} className={`p-2.5 rounded-xl border transition ${input}`} aria-label="Salir">
             <LogOut size={18} />
           </button>
+          </div>
         </div>
       </header>
 
@@ -1169,8 +986,6 @@ export default function MisSucursalesDueno() {
         >
           {[
             { id: 'pedidos', label: 'Pedidos', icon: ShoppingCart, badge: metricas.pendientes },
-            { id: 'resumen', label: 'Resumen', icon: TrendingUp },
-            { id: 'ventas', label: 'Ventas', icon: TrendingUp },
             { id: 'inventario', label: 'Inventario', icon: Boxes },
             {
               id: 'revisiones',
@@ -1203,53 +1018,11 @@ export default function MisSucursalesDueno() {
           ))}
         </nav>
 
-        {vistaPanel === 'ventas' && (
-          <section className={`mb-6 rounded-2xl border p-4 ${card}`}>
-            <div className="mb-4">
-              <h2 className={`text-sm font-black ${strong}`}>Ventas de los últimos 7 días</h2>
-              <p className={`mt-1 text-xs ${muted}`}>Resumen de las sucursales asignadas.</p>
-            </div>
-            {ventasSucursales.length ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className={tableHead}>
-                    <tr>
-                      <th className="px-3 py-2 text-left">Fecha</th>
-                      <th className="px-3 py-2 text-left">Sucursal</th>
-                      <th className="px-3 py-2 text-right">Vendidas</th>
-                      <th className="px-3 py-2 text-right">Transacciones</th>
-                      <th className="px-3 py-2 text-right">Importe Bs</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ventasSucursales.map((venta) => {
-                      const sucursal = sucursales.find((item) => String(item.id) === String(venta.sucursal_id));
-                      return (
-                        <tr key={`${venta.fecha}-${venta.sucursal_id}`} className={`border-t ${darkMode ? 'border-slate-800' : 'border-gray-200'}`}>
-                          <td className="px-3 py-2">{venta.fecha}</td>
-                          <td className="px-3 py-2 font-bold">{sucursal?.nombre || `Sucursal ${venta.sucursal_id}`}</td>
-                          <td className="px-3 py-2 text-right font-bold">{Number(venta.unidades).toLocaleString('es-BO')}</td>
-                          <td className="px-3 py-2 text-right">{Number(venta.transacciones).toLocaleString('es-BO')}</td>
-                          <td className="px-3 py-2 text-right font-bold">{Number(venta.importe_bs).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className={`rounded-xl border px-4 py-6 text-center text-sm ${darkMode ? 'border-slate-800 text-slate-400' : 'border-gray-200 text-gray-500'}`}>
-                No hay ventas registradas en los últimos 7 días.
-              </p>
-            )}
-          </section>
-        )}
-
         {/* ── Dashboard de Prioridades ── */}
         {vistaPanel === 'pedidos' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
           {/* Alertas de Acción */}
-          {(metricas.porRecibir > 0 || metricas.sinReporte > 0) && (
+          {(metricas.porRecibir > 0 || metricas.sinReporte > 0 || metricas.reportesPorEnviar > 0) && (
             <div className={`rounded-2xl border p-4 ${darkMode ? 'bg-indigo-950/30 border-indigo-500/30' : 'bg-indigo-50 border-indigo-200'}`}>
               <p className={`text-sm font-bold mb-3 ${darkMode ? 'text-indigo-300' : 'text-indigo-900'}`}>
                 Acciones necesarias
@@ -1269,6 +1042,14 @@ export default function MisSucursalesDueno() {
                     className="flex items-center gap-2 rounded-xl bg-purple-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-purple-700"
                   >
                     <CheckCheck size={14} /> {metricas.sinReporte} sin reporte final
+                  </button>
+                )}
+                {metricas.reportesPorEnviar > 0 && (
+                  <button
+                    onClick={() => { setFiltroEstado('ENTREGADO'); window.scrollTo({ top: 800, behavior: 'smooth' }); }}
+                    className="flex items-center gap-2 rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-rose-700"
+                  >
+                    <Send size={14} /> {metricas.reportesPorEnviar} observación(es) por enviar al administrador
                   </button>
                 )}
               </div>
@@ -1390,210 +1171,6 @@ export default function MisSucursalesDueno() {
                   )}
                 </div>
               ))}
-            </div>
-          </div>
-        )}
-
-        {/* ── Métricas ── */}
-        {vistaPanel === 'resumen' && (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          <div className={`${card} border rounded-2xl p-4`}>
-            <p className={`text-xs uppercase tracking-wider ${muted} mb-1 flex items-center gap-1`}>
-              <Boxes size={12} /> Pedidos
-            </p>
-            <p className={`text-3xl font-black ${strong}`}>{metricas.pedidos}</p>
-          </div>
-          <div className={`${card} border rounded-2xl p-4`}>
-            <p className={`text-xs uppercase tracking-wider ${muted} mb-1`}>Unidades</p>
-            <p className={`text-3xl font-black ${strong}`}>{metricas.unidades}</p>
-          </div>
-          <div className={`${card} border rounded-2xl p-4`}>
-            <p className={`text-xs uppercase tracking-wider ${muted} mb-1 flex items-center gap-1`}>
-              <TrendingUp size={12} /> Kilos
-            </p>
-            <p className={`text-3xl font-black ${strong}`}>{metricas.kilos.toFixed(1)}</p>
-          </div>
-          <div className={`${card} border rounded-2xl p-4`}>
-            <p className={`text-xs uppercase tracking-wider ${muted} mb-1`}>Sin entregar</p>
-            <p className={`text-3xl font-black ${metricas.pendientes ? 'text-amber-500' : 'text-emerald-500'}`}>
-              {metricas.pendientes}
-            </p>
-          </div>
-          </div>
-        )}
-
-        {/* ── KPIs comparativos (mes actual vs. anterior) ── */}
-        {vistaPanel === 'resumen' && (
-          <div className={`mb-6 rounded-2xl border p-4 ${card}`}>
-          <p className={`text-sm font-bold mb-4 ${strong}`}>Comparativo mensual</p>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {[
-              { label: 'Pedidos', actual: kpisComparativos.actual.pedidos, variacion: kpisComparativos.variacionPedidos },
-              { label: 'Unidades', actual: kpisComparativos.actual.unidades, variacion: kpisComparativos.variacionUnidades },
-              { label: 'Kilos', actual: kpisComparativos.actual.kilos.toFixed(1), variacion: kpisComparativos.variacionKilos },
-              { label: 'Pendientes', actual: kpisComparativos.actual.pendientes, variacion: kpisComparativos.variacionPendientes },
-            ].map(({ label, actual, variacion }) => (
-              <div key={label} className={`p-3 rounded-xl ${darkMode ? 'bg-slate-800/50' : 'bg-gray-50'}`}>
-                <p className={`text-xs ${muted} mb-1`}>{label}</p>
-                <p className={`text-xl font-black ${strong}`}>{actual}</p>
-                <p className={`text-[11px] font-bold flex items-center gap-1 mt-1 ${
-                  variacion > 0 ? 'text-emerald-500' : variacion < 0 ? 'text-red-500' : muted
-                }`}>
-                  {variacion > 0 ? '↑' : variacion < 0 ? '↓' : '→'} {Math.abs(variacion)}%
-                  <span className={`font-normal ${muted}`}>vs. mes anterior</span>
-                </p>
-              </div>
-            ))}
-          </div>
-          </div>
-        )}
-
-        {/* ── Scorecard de sucursales ── */}
-        {vistaPanel === 'resumen' && scorecardSucursales.length > 0 && (
-          <div className={`mb-6 rounded-2xl border p-4 ${card}`}>
-            <p className={`text-sm font-bold mb-4 ${strong}`}>Scorecard de sucursales</p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className={tableHead}>
-                  <tr>
-                    <th className={`px-3 py-2 text-left ${muted}`}>Sucursal</th>
-                    <th className={`px-3 py-2 text-center ${muted}`}>Score</th>
-                    <th className={`px-3 py-2 text-center ${muted}`}>Entregas</th>
-                    <th className={`px-3 py-2 text-center ${muted}`}>A tiempo</th>
-                    <th className={`px-3 py-2 text-center ${muted}`}>Faltantes</th>
-                    <th className={`px-3 py-2 text-center ${muted}`}>Tiempo prom.</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {scorecardSucursales.map((s, idx) => (
-                    <tr key={s.id} className={`border-t border-inherit ${rowHover}`}>
-                      <td className={`px-3 py-2 ${normal}`}>
-                        <span className="flex items-center gap-2">
-                          {idx === 0 && <span className="text-amber-500">🏆</span>}
-                          {s.nombre}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2 text-center">
-                        <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                          s.score >= 80 ? 'bg-emerald-500/10 text-emerald-500'
-                          : s.score >= 50 ? 'bg-amber-500/10 text-amber-500'
-                          : 'bg-red-500/10 text-red-500'
-                        }`}>
-                          {s.score}
-                        </span>
-                      </td>
-                      <td className={`px-3 py-2 text-center ${normal}`}>{s.pctEntregas}%</td>
-                      <td className={`px-3 py-2 text-center ${normal}`}>{s.pctATiempo}%</td>
-                      <td className={`px-3 py-2 text-center ${s.pctFaltantes > 20 ? 'text-red-500' : normal}`}>
-                        {s.pctFaltantes}%
-                      </td>
-                      <td className={`px-3 py-2 text-center ${normal}`}>{s.tiempoPromedio}h</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* ── Tendencia de consumo ── */}
-        {vistaPanel === 'resumen' && tendenciaConsumo.length > 1 && (
-          <div className={`mb-6 rounded-2xl border p-4 ${card}`}>
-            <div className="flex items-center justify-between mb-4">
-              <p className={`text-sm font-bold ${strong}`}>Tendencia de consumo (últimas semanas)</p>
-              {costoPorUnidad && (
-                <span className={`text-xs ${muted}`}>
-                  Peso promedio: <span className={`font-bold ${strong}`}>{costoPorUnidad} kg/u</span>
-                </span>
-              )}
-            </div>
-            <div className="flex items-end gap-2 h-32">
-              {tendenciaConsumo.map((s) => {
-                const maxUnidades = Math.max(...tendenciaConsumo.map((item) => item.unidades), 1);
-                const altura = Math.max((s.unidades / maxUnidades) * 100, 4);
-                return (
-                  <div key={s.semana} className="flex-1 flex flex-col items-center gap-1">
-                    <span className={`text-[10px] font-bold ${strong}`}>{s.unidades}</span>
-                    <div
-                      className="w-full bg-amber-500 rounded-t-lg transition-all"
-                      style={{ height: `${altura}%` }}
-                    />
-                    <span className={`text-[9px] ${muted}`}>
-                      {new Date(s.semana).toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit' })}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* ── Metas del mes ── */}
-        {vistaPanel === 'resumen' && sucursales.length > 0 && (
-          <div className={`mb-6 rounded-2xl border p-4 ${card}`}>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <p className={`text-sm font-bold ${strong}`}>Metas mensuales de pollo</p>
-              <label className={`flex items-center gap-2 text-xs font-semibold ${muted}`}>
-                Mes
-                <input
-                  type="month"
-                  value={mesMeta}
-                  onChange={(e) => setMesMeta(e.target.value)}
-                  className={`rounded-lg border px-2.5 py-2 text-xs ${input}`}
-                />
-              </label>
-            </div>
-            <div className="space-y-3">
-              {sucursales.map((s) => {
-                const meta = Number(metasSucursal[s.id]) || 0;
-                const actual = unidadesRecibidasMes.get(Number(s.id)) || 0;
-                const pct = meta > 0 ? Math.min(Math.round((actual / meta) * 100), 100) : 0;
-                return (
-                  <div key={s.id} className={`p-3 rounded-xl ${darkMode ? 'bg-slate-800/50' : 'bg-gray-50'}`}>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className={`text-xs font-bold ${strong}`}>{s.nombre}</span>
-                      <span className={`text-xs ${muted}`}>
-                        {actual} / {meta > 0 ? meta : '—'} u
-                      </span>
-                    </div>
-                    <div className={`h-2 w-full rounded-full overflow-hidden ${darkMode ? 'bg-slate-700' : 'bg-gray-200'}`}>
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          pct >= 100 ? 'bg-emerald-500' : pct >= 50 ? 'bg-amber-500' : 'bg-red-500'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-end gap-2">
-                      <label className={`flex flex-col gap-1 text-[10px] font-semibold ${muted}`}>
-                        Meta mensual de pollo (unidades)
-                        <input
-                          type="number"
-                          min="0"
-                          step="1"
-                          value={metasBorrador[s.id] ?? ''}
-                          onChange={(e) => setMetasBorrador((actuales) => ({
-                            ...actuales,
-                            [s.id]: e.target.value,
-                          }))}
-                          className={`w-40 rounded-lg border px-2.5 py-2 text-xs ${input}`}
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => guardarMetaSucursal(s.id)}
-                        disabled={metaGuardandoId === s.id}
-                        className="rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-white transition hover:bg-amber-600 disabled:opacity-60"
-                      >
-                        {metaGuardandoId === s.id ? 'Guardando...' : 'Guardar meta'}
-                      </button>
-                      <span className={`text-[10px] ${muted}`}>
-                        El avance cuenta las unidades efectivamente recibidas este mes.
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           </div>
         )}
@@ -1919,7 +1496,7 @@ export default function MisSucursalesDueno() {
         )}
 
         {/* ── Pedidos en camino sin recepción ── */}        {/* ── Pedidos en camino sin recepción ── */}
-        {vistaPanel === 'pedidos' && !verArchivados && pedidosPorRecibir.length > 0 && (
+        {vistaPanel === 'pedidos' && !verArchivadosPersonales && pedidosPorRecibir.length > 0 && (
           <div className={`mb-6 rounded-2xl border p-4 ${darkMode ? 'border-cyan-500/30 bg-cyan-950/30' : 'border-cyan-200 bg-cyan-50'}`}>
             <div className="flex items-start gap-3">
               <Truck size={18} className="mt-0.5 shrink-0 text-cyan-500" />
@@ -2034,6 +1611,11 @@ export default function MisSucursalesDueno() {
                     onChange={(e) => setFormPedido({ ...formPedido, fecha: e.target.value })}
                     className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm normal-case ${input}`}
                   />
+                  <span className="mt-1.5 block text-[11px] normal-case">
+                    {horarioPedidosAbierto
+                      ? 'Puedes registrar pedidos normales hasta las 16:00, hora de Bolivia.'
+                      : 'El plazo para pedidos normales de hoy cerró a las 16:00, hora de Bolivia.'}
+                  </span>
                 </label>
 
                 {/* Observaciones */}
@@ -2057,11 +1639,13 @@ export default function MisSucursalesDueno() {
                   </button>
                   <button
                     type="submit"
-                    disabled={enviandoPedido}
+                    disabled={enviandoPedido || !horarioPedidosAbierto || excedeDisponible}
                     className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-purple-700 disabled:opacity-60"
                   >
-                    {enviandoPedido ? <Loader2 size={16} className="animate-spin" /> : <ShoppingCart size={16} />}
-                    Enviar pedido
+                    {enviandoPedido
+                      ? <Loader2 size={16} className="animate-spin" />
+                      : <ShoppingCart size={16} />}
+                    {horarioPedidosAbierto ? 'Enviar pedido' : 'Pedidos cerrados por hoy'}
                   </button>
                 </div>
               </form>
@@ -2069,57 +1653,11 @@ export default function MisSucursalesDueno() {
           </div>
         )}
 
-        {/* ── Resumen por sucursal ── */}
-        {vistaPanel === 'resumen' && resumenSucursales.length > 0 && (
-          <div className="mb-6">
-            <p className={`mb-2 text-xs font-bold uppercase tracking-wider ${muted}`}>
-              {verArchivados ? 'Archivados por sucursal' : 'Resumen por sucursal'}
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {resumenSucursales.map((s) => (
-                <div key={s.id} className={`${card} rounded-2xl border p-4`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className={`truncate text-sm font-bold ${strong}`}>{s.nombre}</p>
-                    <MapPin size={15} className="shrink-0 text-amber-500" />
-                  </div>
-                  <div className="mt-3 grid grid-cols-5 gap-2 text-center">
-                    {[
-                      { v: s.pedidos, l: 'Pedidos' },
-                      { v: s.unidades, l: 'Unid.' },
-                      { v: s.kilos.toFixed(1), l: 'Kg' },
-                      { v: s.pendientes, l: 'Pend.', color: s.pendientes ? 'text-amber-500' : 'text-emerald-500' },
-                      { v: s.porRecibir, l: 'x recibir', color: s.porRecibir ? 'text-cyan-500' : 'text-emerald-500' },
-                    ].map(({ v, l, color }) => (
-                      <div key={l}>
-                        <p className={`text-lg font-black ${color || strong}`}>{v}</p>
-                        <p className={`text-[10px] uppercase tracking-wider ${muted}`}>{l}</p>
-                      </div>
-                    ))}
-                  </div>
-                  {/* Gráfico de volumen relativo */}
-                  <div className="mt-4">
-                    <div className="flex justify-between text-[10px] uppercase font-bold mb-1">
-                      <span className={muted}>Volumen</span>
-                      <span className={strong}>{metricas.unidades > 0 ? ((s.unidades / metricas.unidades) * 100).toFixed(0) : 0}%</span>
-                    </div>
-                    <div className={`h-1.5 w-full rounded-full overflow-hidden ${darkMode ? 'bg-slate-800' : 'bg-gray-200'}`}>
-                      <div 
-                        className="h-full bg-amber-500 rounded-full transition-all" 
-                        style={{ width: `${metricas.unidades > 0 ? Math.min((s.unidades / metricas.unidades) * 100, 100) : 0}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         {/* ── Barra de búsqueda + acciones ── */}
         {vistaPanel === 'pedidos' && (
           <div className="mb-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative max-w-md flex-1">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="relative w-full sm:max-w-md sm:flex-1">
               <Search className={`absolute left-3.5 top-3.5 ${muted}`} size={18} />
               <input
                 value={busqueda}
@@ -2132,22 +1670,23 @@ export default function MisSucursalesDueno() {
             {esDueño && !sinVinculo && (
               <button
                 onClick={abrirNuevoPedido}
-                disabled={!sucursales.length}
-                className="flex items-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!sucursales.length || !horarioPedidosAbierto}
+                title={!horarioPedidosAbierto ? 'Los pedidos normales se reciben hasta las 16:00, hora de Bolivia.' : undefined}
+                className="flex w-full sm:w-auto justify-center items-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Plus size={17} /> Crear pedido
+                <Plus size={17} /> {horarioPedidosAbierto ? 'Crear pedido' : 'Pedidos cerrados'}
               </button>
             )}
           </div>
 
           {/* ── Filtros ── */}
-          <div className="mt-3 flex flex-wrap items-end gap-2">
+          <div className="mt-3 grid grid-cols-2 items-end gap-2 sm:flex sm:flex-wrap">
             <label className={`text-[11px] font-semibold uppercase tracking-wider ${muted}`}>
               Estado
               <select
                 value={filtroEstado}
                 onChange={(e) => setFiltroEstado(e.target.value)}
-                className={`mt-1 block rounded-xl border px-3 py-2 text-xs font-semibold normal-case ${input}`}
+                className={`mt-1 block w-full sm:w-auto rounded-xl border px-3 py-2 text-xs font-semibold normal-case ${input}`}
               >
                 <option value="TODOS">Todos</option>
                 {Object.entries(ETIQUETA_ESTADO).map(([v, l]) => (
@@ -2158,24 +1697,24 @@ export default function MisSucursalesDueno() {
             <label className={`text-[11px] font-semibold uppercase tracking-wider ${muted}`}>
               Desde
               <input type="date" value={filtroDesde} onChange={(e) => setFiltroDesde(e.target.value)}
-                className={`mt-1 block rounded-xl border px-3 py-2 text-xs normal-case ${input}`} />
+                className={`mt-1 block w-full sm:w-auto rounded-xl border px-3 py-2 text-xs normal-case ${input}`} />
             </label>
             <label className={`text-[11px] font-semibold uppercase tracking-wider ${muted}`}>
               Hasta
               <input type="date" value={filtroHasta} onChange={(e) => setFiltroHasta(e.target.value)}
-                className={`mt-1 block rounded-xl border px-3 py-2 text-xs normal-case ${input}`} />
+                className={`mt-1 block w-full sm:w-auto rounded-xl border px-3 py-2 text-xs normal-case ${input}`} />
             </label>
 
-            {resumenSucursales.length > 1 && (
+            {sucursales.length > 1 && (
               <label className={`text-[11px] font-semibold uppercase tracking-wider ${muted}`}>
                 Sucursal
                 <select
                   value={filtroSucursal}
                   onChange={(e) => setFiltroSucursal(e.target.value)}
-                  className={`mt-1 block rounded-xl border px-3 py-2 text-xs font-semibold normal-case ${input}`}
+                  className={`mt-1 block w-full sm:w-auto rounded-xl border px-3 py-2 text-xs font-semibold normal-case ${input}`}
                 >
                   <option value="TODAS">Todas</option>
-                  {resumenSucursales.map((s) => (
+                  {sucursales.map((s) => (
                     <option key={s.id} value={String(s.id)}>{s.nombre}</option>
                   ))}
                 </select>
@@ -2187,7 +1726,7 @@ export default function MisSucursalesDueno() {
               <button
                 type="button"
                 onClick={limpiarFiltros}
-                className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition text-amber-500 border-amber-500/30 hover:bg-amber-500/10`}
+                className={`col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-start gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition text-amber-500 border-amber-500/30 hover:bg-amber-500/10`}
                 title="Limpiar todos los filtros"
               >
                 <FilterX size={14} /> Limpiar filtros
@@ -2197,14 +1736,14 @@ export default function MisSucursalesDueno() {
             {esDueño && !sinVinculo && (
               <button
                 type="button"
-                onClick={() => { setVerArchivados((v) => !v); setExpandidoId(null); }}
-                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${input}`}
+                onClick={() => { setVerArchivadosPersonales((v) => !v); setExpandidoId(null); }}
+                className={`col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-start gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${input}`}
               >
-                {verArchivados ? <ArchiveRestore size={14} /> : <Archive size={14} />}
-                {verArchivados ? 'Ver activos' : (
-                  <>Ver archivados{totalArchivados > 0 && (
+                {verArchivadosPersonales ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+                {verArchivadosPersonales ? 'Volver a mi bandeja' : (
+                  <>Mi papelera{archivoPersonal.ids.size > 0 && (
                     <span className="ml-1 rounded-full bg-slate-500/20 px-1.5 py-0.5 text-[10px]">
-                      {totalArchivados}
+                      {archivoPersonal.ids.size}
                     </span>
                   )}</>
                 )}
@@ -2216,7 +1755,7 @@ export default function MisSucursalesDueno() {
                 <button
                   type="button"
                   onClick={exportarPedidos}
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${input}`}
+                  className={`col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-start gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${input}`}
                   title="Exportar a Excel los pedidos visibles"
                 >
                   <Download size={14} /> Exportar Excel
@@ -2224,7 +1763,7 @@ export default function MisSucursalesDueno() {
                 <button
                   type="button"
                   onClick={exportarPDF}
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${input}`}
+                  className={`col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-start gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${input}`}
                   title="Exportar reporte a PDF"
                 >
                   <FileText size={14} /> Exportar PDF
@@ -2248,8 +1787,8 @@ export default function MisSucursalesDueno() {
             <p className={`text-sm ${muted}`}>
               {hayFiltros
                 ? 'No hay resultados con esos filtros.'
-                : verArchivados
-                  ? 'No hay pedidos archivados.'
+                : verArchivadosPersonales
+                  ? 'Tu papelera personal está vacía.'
                   : 'Todavía no hay pedidos en tus sucursales.'}
             </p>
             {hayFiltros && (
@@ -2260,7 +1799,7 @@ export default function MisSucursalesDueno() {
           </div>
         ) : (
           <div className={`${card} border rounded-2xl overflow-x-auto`}>
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[1100px] text-sm">
               <thead className={tableHead}>
                 <tr>
                   {[
@@ -2276,7 +1815,7 @@ export default function MisSucursalesDueno() {
                     <th
                       key={label}
                       onClick={col ? () => toggleOrden(col) : undefined}
-                      className={`px-4 py-3 font-black text-xs uppercase tracking-wider ${muted} text-${align} ${col ? 'cursor-pointer select-none hover:text-amber-500' : ''}`}
+                      className={`whitespace-nowrap px-4 py-3 font-black text-xs uppercase tracking-wider ${muted} text-${align} ${col ? 'cursor-pointer select-none hover:text-amber-500' : ''}`}
                     >
                       <span className="inline-flex items-center gap-1">
                         {label}
@@ -2291,18 +1830,18 @@ export default function MisSucursalesDueno() {
                   const atrasado = p.fecha && p.fecha < hoy && !ESTADOS_FINALES.includes(p.estado);
                   return (
                     <Fragment key={p.id}>
-                      <tr className={`border-t border-inherit ${rowHover} ${atrasado ? (darkMode ? 'bg-red-950/10' : 'bg-red-50/50') : ''}`}>
-                        <td className={`px-4 py-3 font-bold ${normal}`}>
+                      <tr id={`pedido-${p.id}`} className={`border-t border-inherit ${rowHover} ${atrasado ? (darkMode ? 'bg-red-950/10' : 'bg-red-50/50') : ''}`}>
+                        <td className={`min-w-[112px] whitespace-nowrap px-4 py-3 font-bold ${normal}`}>
                           <div>{p.id}</div>
                           {p.emergencia && (
-                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-bold text-red-500">
+                            <span className="mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-bold text-red-500">
                               <AlertTriangle size={11} /> Emergencia
                             </span>
                           )}
                         </td>
-                        <td className={`px-4 py-3 ${normal}`}>{p.sucursales?.nombre || '—'}</td>
+                        <td className={`whitespace-nowrap px-4 py-3 ${normal}`}>{p.sucursales?.nombre || '—'}</td>
                         <td className={`px-4 py-3 ${atrasado ? 'text-red-500 font-semibold' : muted}`}>
-                          <span className="inline-flex items-center gap-1">
+                          <span className="inline-flex whitespace-nowrap items-center gap-1">
                             {p.fecha ? new Date(p.fecha).toLocaleDateString('es-BO') : '—'}
                             {atrasado && <Clock size={12} title="Fecha requerida vencida" />}
                           </span>
@@ -2338,6 +1877,19 @@ export default function MisSucursalesDueno() {
                                 ))}
                               </div>
                             )}
+                            {(() => {
+                              const estimacion = obtenerEstimacionPedido(p, ahoraEstimacion);
+                              if (!estimacion) return null;
+                              return (
+                                <p className={`text-[11px] font-semibold ${
+                                  estimacion.vencida ? 'text-amber-500' : estimacion.tipo === 'preparacion' ? 'text-blue-500' : 'text-cyan-500'
+                                }`}>
+                                  {estimacion.vencida
+                                    ? `Estimación cumplida · ${estimacion.hora}`
+                                    : `${estimacion.tipo === 'preparacion' ? 'Listo' : 'Llega'} en ${estimacion.minutosRestantes} min · ${estimacion.hora}`}
+                                </p>
+                              );
+                            })()}
                             {(p.estado === 'RECHAZADO' || p.estado === 'CANCELADO') && p.motivo_rechazo && (
                               <p className="text-[11px] text-rose-400 max-w-[160px] leading-tight">
                                 {p.motivo_rechazo}
@@ -2353,6 +1905,24 @@ export default function MisSucursalesDueno() {
                               </span>
                             )}
                             <span className="block max-w-56">{p.reporte_entrega?.observaciones_entrega || '—'}</span>
+                            {p.reporte_entrega && (
+                              <p className={`text-[10px] ${p.reporte_entrega.enviado_admin_en ? 'text-emerald-500' : 'text-rose-500'}`}>
+                                {p.reporte_entrega.enviado_admin_en ? 'Enviado al administrador' : 'Pendiente de enviar al administrador'}
+                              </p>
+                            )}
+                            {esDueño && !sinVinculo && p.reporte_entrega && !p.reporte_entrega.enviado_admin_en && (
+                              <button
+                                type="button"
+                                onClick={() => enviarReporteEntregaAlAdministrador(p.id)}
+                                disabled={enviandoReporteAdminId === p.id}
+                                className="flex items-center gap-1 rounded-lg bg-rose-600 px-2 py-1 text-[11px] font-bold text-white transition hover:bg-rose-700 disabled:opacity-50"
+                              >
+                                {enviandoReporteAdminId === p.id
+                                  ? <Loader2 size={12} className="animate-spin" />
+                                  : <Send size={12} />}
+                                Enviar al administrador
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => setExpandidoId(expandidoId === p.id ? null : p.id)}
@@ -2366,21 +1936,22 @@ export default function MisSucursalesDueno() {
                         <td className="px-4 py-3">
                           {esDueño && !sinVinculo && (
                             <div className="flex flex-wrap gap-1.5">
-                              {/* Cancelar: solo si está PENDIENTE */}
-                              {p.estado === 'PENDIENTE' && (
+                              {!verArchivadosPersonales && p.estado === 'PENDIENTE' && (
                                 <button
                                   type="button"
-                                  onClick={() => cancelarPedido(p)}
-                                  disabled={cancelandoId === p.id}
-                                  title="Cancelar este pedido"
+                                  onClick={() => {
+                                    setPedidoCancelacion(p);
+                                    setMotivoCancelacion('');
+                                  }}
+                                  disabled={procesandoId === p.id || enviandoCancelacion}
+                                  title="Cancelar pedido pendiente"
                                   className="flex items-center gap-1 rounded-lg border border-red-500/30 px-2 py-1 text-[11px] font-bold text-red-400 transition hover:bg-red-500/10 disabled:opacity-50"
                                 >
-                                  {cancelandoId === p.id ? <Loader2 size={12} className="animate-spin" /> : <Ban size={12} />}
-                                  Cancelar
+                                  <Ban size={12} /> Cancelar
                                 </button>
                               )}
                               {/* Repetir pedido */}
-                              {!verArchivados && (
+                              {!verArchivadosPersonales && (
                                 <button
                                   type="button"
                                   onClick={() => repetirPedido(p)}
@@ -2390,7 +1961,7 @@ export default function MisSucursalesDueno() {
                                   <Copy size={12} /> Repetir
                                 </button>
                               )}
-                              {/* Archivar / restaurar: solo estados finales */}
+                              {/* El archivado personal solo aplica a estados finales */}
                               {ESTADOS_FINALES.includes(p.estado) && (
                                 <button
                                   type="button"
@@ -2400,19 +1971,8 @@ export default function MisSucursalesDueno() {
                                 >
                                   {procesandoId === p.id
                                     ? <Loader2 size={12} className="animate-spin" />
-                                    : verArchivados ? <ArchiveRestore size={12} /> : <Archive size={12} />}
-                                  {verArchivados ? 'Restaurar' : 'Archivar'}
-                                </button>
-                              )}
-                              {/* Borrar definitivo: solo en vista archivados */}
-                              {verArchivados && (
-                                <button
-                                  type="button"
-                                  onClick={() => eliminarPedido(p)}
-                                  disabled={procesandoId === p.id}
-                                  className="flex items-center gap-1 rounded-lg border border-red-500/30 px-2 py-1 text-[11px] font-bold text-red-400 transition hover:bg-red-500/10 disabled:opacity-50"
-                                >
-                                  <Trash2 size={12} /> Borrar
+                                    : verArchivadosPersonales ? <ArchiveRestore size={12} /> : <Archive size={12} />}
+                                  {verArchivadosPersonales ? 'Restaurar para mí' : 'Mover a mi papelera'}
                                 </button>
                               )}
                             </div>
@@ -2497,14 +2057,6 @@ export default function MisSucursalesDueno() {
                         </tr>
                       )}
 
-                      {/* ── Seguimiento GPS en camino ── */}
-                      {p.estado === 'RECOGIDO' && (
-                        <tr>
-                          <td colSpan={8} className="px-4 pb-4">
-                            <SeguimientoRepartidor pedido={p} darkMode={darkMode} />
-                          </td>
-                        </tr>
-                      )}
                     </Fragment>
                   );
                 })}
@@ -2529,6 +2081,31 @@ export default function MisSucursalesDueno() {
           <Loader2 size={14} className="animate-spin" /> Abriendo foto...
         </div>
       )}
+      <ModalConfirmar
+        config={pedidoCancelacion ? {
+          titulo: `Cancelar pedido #${pedidoCancelacion.id}`,
+          mensaje: 'Solo el dueño puede cancelar un pedido pendiente. La acción no se puede deshacer. Escribe el motivo:',
+          labelConfirmar: 'Cancelar pedido',
+          variante: 'danger',
+          onConfirmar: () => cancelarPedido(pedidoCancelacion, motivoCancelacion),
+          inputMotivo: {
+            value: motivoCancelacion,
+            onChange: (event) => setMotivoCancelacion(event.target.value),
+            placeholder: 'Motivo de la cancelación...',
+            minLength: 5,
+            maxLength: 500,
+          },
+        } : null}
+        onCerrar={() => {
+          if (!enviandoCancelacion) setPedidoCancelacion(null);
+        }}
+        cargando={enviandoCancelacion}
+      />
+      <ModalConfirmar
+        config={confirmar}
+        onCerrar={() => { if (!procesandoConfirm) setConfirmar(null); }}
+        cargando={procesandoConfirm}
+      />
     </div>
   );
 }

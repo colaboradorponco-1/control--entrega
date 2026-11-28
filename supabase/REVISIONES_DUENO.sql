@@ -1,6 +1,14 @@
 -- REVISIONES Y MULTAS PARA DUEÑOS
 -- Solo el superadministrador crea revisiones/multas
 -- que llegan como notificación al dueño con un documento detallado.
+--
+--  ATENCION: este archivo es HISTORICO. La version vigente del flujo
+--  de revisiones (tabla, politicas y RPCs) esta en
+--  FLUJO_REVISIONES_AYUDANTE.sql. Si se corre este archivo despues,
+--  se revierten la politica de lectura (el ayudante deja de ver sus
+--  revisiones) y la RPC marcar_revision_leida.
+--  Por eso las partes que chocan con la version vigente estan
+--  comentadas con "OBSOLETA - NO CORRER".
 
 -- 1. Tabla de revisiones
 CREATE TABLE IF NOT EXISTS public.revisiones_dueno (
@@ -23,7 +31,12 @@ CREATE TABLE IF NOT EXISTS public.revisiones_dueno (
 -- 2. RLS
 ALTER TABLE public.revisiones_dueno ENABLE ROW LEVEL SECURITY;
 
+/*
 -- El dueño ve solo sus revisiones
+-- OBSOLETA - NO CORRER: esta politica no incluye al ayudante asignado
+-- (ayudante_usuario_id = auth.uid()), que es quien tiene que ver la
+-- revision mientras trabaja. La version vigente esta en
+-- FLUJO_REVISIONES_AYUDANTE.sql.
 DROP POLICY IF EXISTS revisiones_dueno_read ON public.revisiones_dueno;
 CREATE POLICY revisiones_dueno_read ON public.revisiones_dueno
   FOR SELECT USING (
@@ -34,6 +47,7 @@ CREATE POLICY revisiones_dueno_read ON public.revisiones_dueno
       AND pu.rol_id IN (SELECT id FROM public.roles WHERE nombre = 'superadministrador')
     )
   );
+*/
 
 -- Solo admin/superadmin pueden crear
 DROP POLICY IF EXISTS revisiones_dueno_insert ON public.revisiones_dueno;
@@ -58,7 +72,26 @@ CREATE POLICY revisiones_dueno_update ON public.revisiones_dueno
     OR dueno_id IN (SELECT dueno_id FROM public.perfiles_usuario WHERE usuario_id = auth.uid())
   );
 
--- 3. RPC para crear revisión
+/*
+-- 3. RPC para crear revisión: OBSOLETA - NO CORRER
+-- -----------------------------------------------------------------------------
+--  La definición de abajo quedó REEMPLAZADA por la de
+--  FLUJO_REVISIONES_AYUDANTE.sql (13 argumentos, con
+--  p_ayudante_usuario_id), que es la que usa la app.
+--
+--  Problemas que traía la versión vieja:
+--    - Buscaba al destinatario con LIMIT 1 SIN filtrar el rol ni el
+--      estado: el aviso podía terminar en la cuenta de un ayudante,
+--      un rosticero o un usuario desactivado.
+--    - No recibía p_ayudante_usuario_id, así que rompía el flujo de
+--      revisiones (el superadmin asigna, el ayudante manda la
+--      evidencia y el dueño la recibe).
+--    - Si se corre, deja una sobrecarga vieja junto a la nueva y la
+--      llamada de la app puede quedar ambigua.
+--
+--  Versión vigente:  supabase/FLUJO_REVISIONES_AYUDANTE.sql
+--  Limpieza de sobrantes: supabase/FIX_CREAR_REVISION_DUENO.sql
+
 CREATE OR REPLACE FUNCTION public.crear_revision_dueno(
   p_dueno_id BIGINT,
   p_titulo TEXT,
@@ -93,8 +126,14 @@ BEGIN
   RETURN v_id;
 END;
 $$;
+*/
 
+/*
 -- 4. RPC para marcar como leída
+-- OBSOLETA - NO CORRER: esta version deja marcar como leida una
+-- revision que todavia no fue enviada al dueno. La version vigente
+-- (filtra estado_flujo = 'ENVIADA_DUENO') esta en
+-- FLUJO_REVISIONES_AYUDANTE.sql.
 CREATE OR REPLACE FUNCTION public.marcar_revision_leida(p_revision_id BIGINT)
 RETURNS VOID
 LANGUAGE plpgsql
@@ -107,6 +146,7 @@ BEGIN
   AND dueno_id IN (SELECT dueno_id FROM public.perfiles_usuario WHERE usuario_id = auth.uid());
 END;
 $$;
+*/
 
 -- 5. Realtime
 DO $$

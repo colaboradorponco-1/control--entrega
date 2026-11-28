@@ -6,7 +6,7 @@ import { authRepository } from '../../repositories/AuthRepository';
 import MapaUbicacion from '../../components/MapaUbicacion';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import {
-  LogOut, Sun, Moon, Plus, Pencil, Trash2, X,
+  LogOut, Sun, Moon, Plus, Pencil, Trash2, X, Power, PowerOff,
   Search, ArrowLeft, CheckCircle, AlertCircle, MapPin, Loader2, Route, ExternalLink
 } from 'lucide-react';
 
@@ -177,6 +177,36 @@ export default function GestionSucursales() {
     }
   };
 
+  const handleCambiarEstado = (s) => {
+    const activar = s.activo === false;
+    setConfirmar({
+      titulo: activar ? `Reactivar "${s.nombre}"` : `Dar de baja "${s.nombre}"`,
+      mensaje: activar
+        ? 'La sucursal vuelve a aparecer como activa en los listados.'
+        : 'La sucursal deja de aparecer como activa, pero no se borra nada: su historial, sus pedidos y sus datos siguen intactos.',
+      labelConfirmar: activar ? 'Reactivar' : 'Dar de baja',
+      variante: activar ? 'success' : 'warning',
+      onConfirmar: async () => {
+        try {
+          setProcesandoConfirm(true);
+          await sucursalesRepository.cambiarEstado(s.id, activar);
+          setMensaje({
+            tipo: 'exito',
+            texto: activar
+              ? `Sucursal "${s.nombre}" reactivada`
+              : `Sucursal "${s.nombre}" dada de baja`,
+          });
+          await cargarDatos();
+        } catch (err) {
+          setMensaje({ tipo: 'error', texto: err.message || 'No se pudo cambiar el estado' });
+        } finally {
+          setProcesandoConfirm(false);
+          setConfirmar(null);
+        }
+      },
+    });
+  };
+
   const handleEliminar = async (s) => {
     try {
       const usos = await sucursalesRepository.contarUsos(s.id);
@@ -187,7 +217,27 @@ export default function GestionSucursales() {
 
       if (partes.length > 0) {
         const listado = partes.length === 1 ? partes[0] : partes.slice(0, -1).join(', ') + ' y ' + partes[partes.length - 1];
-        setMensaje({ tipo: 'error', texto: `No se puede eliminar "${s.nombre}": tiene ${listado}. Borrarla rompería el historial de esos registros. Si dejó de operar, conviene dejarla y no borrarla.` });
+        // No se puede borrar: se ofrece darla de baja, que es lo mismo
+        // pero sin perder el historial.
+        setConfirmar({
+          titulo: `No se puede eliminar "${s.nombre}"`,
+          mensaje: `Tiene ${listado}. Borrarla rompería el historial de esos registros. ¿Darla de baja? Deja de aparecer como sucursal activa, pero no se pierde nada.`,
+          labelConfirmar: 'Dar de baja',
+          variante: 'warning',
+          onConfirmar: async () => {
+            try {
+              setProcesandoConfirm(true);
+              await sucursalesRepository.cambiarEstado(s.id, false);
+              setMensaje({ tipo: 'exito', texto: `Sucursal "${s.nombre}" dada de baja` });
+              await cargarDatos();
+            } catch (err) {
+              setMensaje({ tipo: 'error', texto: err.message || 'No se pudo dar de baja' });
+            } finally {
+              setProcesandoConfirm(false);
+              setConfirmar(null);
+            }
+          },
+        });
         return;
       }
 
@@ -203,12 +253,17 @@ export default function GestionSucursales() {
             setMensaje({ tipo: 'exito', texto: `Sucursal "${s.nombre}" eliminada` });
             await cargarDatos();
           } catch (err) {
-            const violoFk = err?.code === '23503' || (err?.message || '').includes('foreign key constraint');
+            const violoFk = err?.code === '23503'
+              || (err?.message || '').includes('foreign key constraint')
+              || (err?.message || '').includes('no se puede eliminar');
+            // Se conserva el detalle que da la base (por ejemplo
+            // "tiene pedidos") y se le suma la salida correcta.
+            const motivo = err?.message || 'No se pudo eliminar';
             setMensaje({
               tipo: 'error',
               texto: violoFk
-                ? `No se puede eliminar "${s.nombre}" porque tiene registros asociados (pedidos o despachos) y borrarla rompería el historial.`
-                : (err.message || 'No se pudo eliminar'),
+                ? `${motivo}. Usá "Dar de baja" para que deje de operar sin perder nada.`
+                : motivo,
             });
           } finally {
             setProcesandoConfirm(false);
@@ -354,6 +409,11 @@ export default function GestionSucursales() {
                       <MapPin size={14} className="text-amber-500" />
                     </div>
                     <span className={`text-sm font-semibold truncate ${normal}`}>{s.nombre}</span>
+                    {s.activo === false && (
+                      <span className="rounded-lg bg-slate-500/10 px-2 py-0.5 text-[10px] font-bold text-slate-500">
+                        Dada de baja
+                      </span>
+                    )}
                   </div>
                   <span className={`px-2.5 py-1 text-[10px] font-bold rounded-lg border whitespace-nowrap ${SECTOR_COLOR[s.sector] || 'bg-slate-500/10 text-slate-500 border-slate-500/20'}`}>
                     {s.sector}
@@ -379,9 +439,18 @@ export default function GestionSucursales() {
                       <Pencil size={15} />
                     </button>
                     <button
+                      onClick={() => handleCambiarEstado(s)}
+                      className="p-2 rounded-lg text-slate-500 hover:bg-slate-500/10 transition"
+                      aria-label={s.activo === false ? 'Reactivar' : 'Dar de baja'}
+                      title={s.activo === false ? 'Reactivar sucursal' : 'Dar de baja (deja de operar, no se borra)'}
+                    >
+                      {s.activo === false ? <Power size={15} /> : <PowerOff size={15} />}
+                    </button>
+                    <button
                       onClick={() => handleEliminar(s)}
                       className="p-2 rounded-lg text-red-500 hover:bg-red-500/10 transition"
                       aria-label="Eliminar"
+                      title="Eliminar (solo si no tiene historial)"
                     >
                       <Trash2 size={15} />
                     </button>
@@ -410,6 +479,11 @@ export default function GestionSucursales() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className={`text-sm font-bold truncate ${strong}`}>{s.nombre}</p>
+                  {s.activo === false && (
+                    <span className="inline-block mt-1 mr-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-slate-500/10 text-slate-500">
+                      Dada de baja
+                    </span>
+                  )}
                   <span className={`inline-block mt-1 px-2 py-0.5 text-[10px] font-bold rounded-md border ${SECTOR_COLOR[s.sector] || 'bg-slate-500/10 text-slate-500 border-slate-500/20'}`}>
                     {s.sector}
                   </span>
@@ -434,9 +508,18 @@ export default function GestionSucursales() {
                   <Pencil size={16} />
                 </button>
                 <button
+                  onClick={() => handleCambiarEstado(s)}
+                  className="p-2.5 rounded-xl text-slate-500 hover:bg-slate-500/10 transition"
+                  aria-label={s.activo === false ? 'Reactivar' : 'Dar de baja'}
+                  title={s.activo === false ? 'Reactivar sucursal' : 'Dar de baja (deja de operar, no se borra)'}
+                >
+                  {s.activo === false ? <Power size={16} /> : <PowerOff size={16} />}
+                </button>
+                <button
                   onClick={() => handleEliminar(s)}
                   className="p-2.5 rounded-xl text-red-500 hover:bg-red-500/10 transition"
                   aria-label="Eliminar"
+                  title="Eliminar (solo si no tiene historial)"
                 >
                   <Trash2 size={16} />
                 </button>

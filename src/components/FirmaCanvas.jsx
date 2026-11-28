@@ -8,7 +8,13 @@ const TEMA_VACIO = {};
  * firms someone with a finger on the glass.
  * works with mouse too, for when they use a computer.
  */
-export default function FirmaCanvas({ onCambio, theme = TEMA_VACIO, titulo = 'Firma' }) {
+export default function FirmaCanvas({
+  onCambio,
+  theme = TEMA_VACIO,
+  titulo = 'Firma',
+  obligatoria = true,
+  alto = ALTO,
+}) {
   const canvasRef = useRef(null);
   const dibujando = useRef(false);
   const ultimoPunto = useRef(null);
@@ -33,19 +39,19 @@ export default function FirmaCanvas({ onCambio, theme = TEMA_VACIO, titulo = 'Fi
 
     const ratio = window.devicePixelRatio || 1;
     canvas.width = ancho * ratio;
-    canvas.height = ALTO * ratio;
+    canvas.height = alto * ratio;
     canvas.style.width = `${ancho}px`;
-    canvas.style.height = `${ALTO}px`;
+    canvas.style.height = `${alto}px`;
 
     const ctx = canvas.getContext('2d');
     ctx.scale(ratio, ratio);
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, ancho, ALTO);
+    ctx.fillRect(0, 0, ancho, alto);
     ctx.lineWidth = 2.4;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = '#0f172a';
-  }, []);
+  }, [alto]);
 
   useEffect(() => {
     preparar();
@@ -127,7 +133,7 @@ export default function FirmaCanvas({ onCambio, theme = TEMA_VACIO, titulo = 'Fi
     <div>
       <div className={`flex items-center justify-between mb-2`}>
         <label className={`block text-xs font-semibold uppercase tracking-wider ${texto}`}>
-          {titulo} *
+          {titulo}{obligatoria ? ' *' : ''}
         </label>
         {tieneFirma && (
           <button
@@ -149,7 +155,7 @@ export default function FirmaCanvas({ onCambio, theme = TEMA_VACIO, titulo = 'Fi
           onPointerLeave={terminar}
           onPointerCancel={terminar}
           className="block touch-none cursor-crosshair"
-          style={{ height: ALTO }}
+          style={{ height: alto }}
         />
 
         {!tieneFirma && (

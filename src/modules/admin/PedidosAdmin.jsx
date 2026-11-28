@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, Check, Clock, Loader2, LogOut, RefreshCw, Search,
   ShieldCheck, ShoppingCart, Sun, Moon,
@@ -9,6 +9,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { authRepository } from '../../repositories/AuthRepository';
 import { pedidosRepository } from '../../repositories/pedidosRepository';
 import { supabase } from '../../config/supabaseClient';
+import { obtenerEstimacionPedido } from '../../utils/estimacionPedido';
 
 const ESTADOS = [
   'TODOS',
@@ -41,7 +42,12 @@ export default function PedidosAdmin() {
   const { perfil } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  // Cuando el administrador abre un aviso de la bandeja, llega con
+  // ?pedido=N: se muestra ese pedido aunque no este pendiente.
+  const pedidoObjetivo = searchParams.get('pedido');
   const [pedidos, setPedidos] = useState([]);
+  const [ahoraEstimacion, setAhoraEstimacion] = useState(() => Date.now());
   const [estado, setEstado] = useState('PENDIENTE');
   const [busqueda, setBusqueda] = useState('');
   const [cargando, setCargando] = useState(true);
@@ -70,6 +76,19 @@ export default function PedidosAdmin() {
       .subscribe();
     return () => { supabase.removeChannel(canal); };
   }, [cargar]);
+
+  useEffect(() => {
+    const intervalo = window.setInterval(() => setAhoraEstimacion(Date.now()), 30000);
+    return () => window.clearInterval(intervalo);
+  }, []);
+
+  // Aviso abierto desde la bandeja: se busca ese pedido y se muestran
+  // todos los estados para que el administrador lo vea de una vez.
+  useEffect(() => {
+    if (!pedidoObjetivo) return;
+    setEstado('TODOS');
+    setBusqueda(pedidoObjetivo);
+  }, [pedidoObjetivo]);
 
   const aprobar = async (pedido) => {
     if (perfil?.roles?.nombre !== 'administrador') {
@@ -171,13 +190,19 @@ export default function PedidosAdmin() {
                 <th className="px-3 py-3 text-left">Fecha solicitada</th>
                 <th className="px-3 py-3 text-right">Unidades</th>
                 <th className="px-3 py-3 text-left">Estado</th>
+                <th className="px-3 py-3 text-left">Estimación</th>
                 <th className="px-3 py-3 text-left">Observaciones</th>
                 <th className="px-3 py-3 text-right">Acción</th>
               </tr>
             </thead>
             <tbody>
               {visibles.map((pedido) => (
-                <tr key={pedido.id} className="border-t border-inherit">
+                <tr
+                  key={pedido.id}
+                  className={`border-t border-inherit ${String(pedido.id) === pedidoObjetivo
+                    ? (darkMode ? 'bg-amber-500/10' : 'bg-amber-50')
+                    : ''}`}
+                >
                   <td className={`px-3 py-3 font-bold ${strong}`}>#{pedido.id}</td>
                   <td className={`px-3 py-3 ${strong}`}>
                     {pedido.sucursales?.nombre || 'Sucursal sin nombre'}
@@ -194,6 +219,15 @@ export default function PedidosAdmin() {
                       {pedido.estado === 'PENDIENTE' ? <Clock size={12} /> : null}
                       {ETIQUETAS[pedido.estado] || pedido.estado}
                     </span>
+                  </td>
+                  <td className={`px-3 py-3 text-xs ${muted}`}>
+                    {(() => {
+                      const estimacion = obtenerEstimacionPedido(pedido, ahoraEstimacion);
+                      if (!estimacion) return '—';
+                      return estimacion.vencida
+                        ? `Estimación cumplida · ${estimacion.hora}`
+                        : `${estimacion.tipo === 'preparacion' ? 'Listo' : 'Llega'} en ${estimacion.minutosRestantes} min · ${estimacion.hora}`;
+                    })()}
                   </td>
                   <td className={`max-w-[260px] px-3 py-3 ${muted}`}>{pedido.observaciones || '—'}</td>
                   <td className="px-3 py-3 text-right">
@@ -215,7 +249,7 @@ export default function PedidosAdmin() {
               ))}
               {!cargando && visibles.length === 0 && (
                 <tr>
-                  <td colSpan="7" className={`px-3 py-10 text-center ${muted}`}>
+                  <td colSpan="8" className={`px-3 py-10 text-center ${muted}`}>
                     No hay pedidos reales para este filtro.
                   </td>
                 </tr>

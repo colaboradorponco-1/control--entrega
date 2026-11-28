@@ -6,10 +6,43 @@ ALTER TABLE public.notificaciones
   ADD COLUMN IF NOT EXISTS videos TEXT[] NOT NULL DEFAULT '{}';
 
 ALTER TABLE public.notificaciones
-  ADD COLUMN IF NOT EXISTS tipo_notificacion TEXT NOT NULL DEFAULT 'INFO'
-  CHECK (tipo_notificacion IN ('INFO', 'REVISION', 'MULTA', 'ALERTA', 'REPORTE_ENTREGA', 'PEDIDO'));
+  ADD COLUMN IF NOT EXISTS tipo_notificacion TEXT NOT NULL DEFAULT 'INFO';
+
+-- El CHECK va aparte (no dentro del ADD COLUMN) para poder recrearlo
+-- con la lista completa de tipos sin romper el script.
+-- FIX: la lista anterior solo admitia 6 valores y rechazaba
+-- OBSERVACION, REPORTE_ROSTICERO, PEDIDO_APROBADO, RECEPCION_FALTANTES...
+-- Con esa lista, esos INSERT fallaban y el aviso se perdia.
+ALTER TABLE public.notificaciones
+  DROP CONSTRAINT IF EXISTS notificaciones_tipo_notificacion_check;
+
+UPDATE public.notificaciones
+   SET tipo_notificacion = 'INFO'
+ WHERE tipo_notificacion IS NULL
+    OR tipo_notificacion NOT IN (
+         'INFO', 'REVISION', 'MULTA', 'ALERTA', 'OBSERVACION',
+         'REPORTE_ENTREGA', 'REPORTE_ENTREGA_PENDIENTE_DUENO', 'REPORTE_ROSTICERO',
+         'PEDIDO', 'PEDIDO_PENDIENTE', 'PEDIDO_APROBADO', 'PEDIDO_EN_PREPARACION',
+         'PEDIDO_LISTO', 'PEDIDO_EN_CAMINO', 'PEDIDO_CANCELADO', 'PEDIDO_RECHAZADO',
+         'PEDIDO_ENTREGADO',
+         'RECEPCION_PEDIDO', 'RECEPCION_FALTANTES'
+       );
+
+ALTER TABLE public.notificaciones
+  ADD CONSTRAINT notificaciones_tipo_notificacion_check
+  CHECK (tipo_notificacion IN (
+           'INFO', 'REVISION', 'MULTA', 'ALERTA', 'OBSERVACION',
+           'REPORTE_ENTREGA', 'REPORTE_ENTREGA_PENDIENTE_DUENO', 'REPORTE_ROSTICERO',
+           'PEDIDO', 'PEDIDO_PENDIENTE', 'PEDIDO_APROBADO', 'PEDIDO_EN_PREPARACION',
+           'PEDIDO_LISTO', 'PEDIDO_EN_CAMINO', 'PEDIDO_CANCELADO', 'PEDIDO_RECHAZADO',
+           'PEDIDO_ENTREGADO',
+           'RECEPCION_PEDIDO', 'RECEPCION_FALTANTES'
+         ));
 
 -- 2. RPC para crear notificación enriquecida (con videos)
+-- FIX: la versión anterior recibía p_documento_url pero NO lo
+-- guardaba (la columna no estaba en el INSERT), así que el documento
+-- se perdía en silencio. Ahora sí se escribe.
 CREATE OR REPLACE FUNCTION public.crear_notificacion_enriquecida(
   p_destinatario_usuario_id UUID,
   p_tipo TEXT DEFAULT 'INFO',
@@ -24,10 +57,12 @@ CREATE OR REPLACE FUNCTION public.crear_notificacion_enriquecida(
 RETURNS BIGINT
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_id BIGINT;
   v_origen_nombre TEXT;
+  v_tipo TEXT;
 BEGIN
   IF p_titulo IS NULL OR btrim(p_titulo) = '' THEN
     RAISE EXCEPTION 'El titulo no puede estar vacio';
@@ -36,20 +71,63 @@ BEGIN
   SELECT nombre_completo INTO v_origen_nombre
   FROM public.perfiles_usuario WHERE usuario_id = auth.uid();
 
+  -- Tipo válido: el CHECK de la columna no acepta cualquier valor.
+  v_tipo := CASE
+    WHEN p_tipo IS NULL OR btrim(p_tipo) = '' THEN 'INFO'
+    WHEN upper(btrim(p_tipo)) IN (
+           'INFO', 'REVISION', 'MULTA', 'ALERTA', 'OBSERVACION',
+           'REPORTE_ENTREGA', 'REPORTE_ENTREGA_PENDIENTE_DUENO', 'REPORTE_ROSTICERO',
+           'PEDIDO', 'PEDIDO_PENDIENTE', 'PEDIDO_APROBADO', 'PEDIDO_EN_PREPARACION',
+           'PEDIDO_LISTO', 'PEDIDO_EN_CAMINO', 'PEDIDO_CANCELADO', 'PEDIDO_RECHAZADO',
+           'PEDIDO_ENTREGADO',
+           'RECEPCION_PEDIDO', 'RECEPCION_FALTANTES'
+         )
+      THEN upper(btrim(p_tipo))
+    ELSE 'INFO'
+  END;
+
   INSERT INTO public.notificaciones (
-    tipo, tipo_notificacion, titulo, mensaje, pedido_id, sucursal_id, sucursal_nombre,
-    videos, origen_usuario_id, origen_nombre, destinatario_usuario_id
+    tipo, tipo_notificacion, titulo, mensaje, pedido_id, sucursal_id,
+    sucursal_nombre, videos, documento_url,
+    origen_usuario_id, origen_nombre, destinatario_usuario_id
   ) VALUES (
-    COALESCE(p_tipo, 'INFO'), COALESCE(p_tipo, 'INFO'), p_titulo, p_mensaje,
-    p_pedido_id, p_sucursal_id, p_sucursal_nombre,
-    p_videos, auth.uid(), v_origen_nombre, p_destinatario_usuario_id
+    v_tipo, v_tipo, btrim(p_titulo), p_mensaje, p_pedido_id, p_sucursal_id,
+    p_sucursal_nombre, COALESCE(p_videos, '{}'::TEXT[]),
+    NULLIF(btrim(p_documento_url), ''),
+    auth.uid(), v_origen_nombre, p_destinatario_usuario_id
   ) RETURNING id INTO v_id;
 
   RETURN v_id;
 END;
 $$;
 
--- 3. Actualizar crear_revision_dueno para también crear notificación enriquecida
+REVOKE ALL ON FUNCTION public.crear_notificacion_enriquecida(
+  UUID, TEXT, TEXT, TEXT, TEXT[], TEXT, INT, INT, TEXT
+) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.crear_notificacion_enriquecida(
+  UUID, TEXT, TEXT, TEXT, TEXT[], TEXT, INT, INT, TEXT
+) TO authenticated, service_role;
+
+/*
+-- 3. crear_revision_dueno: OBSOLETA - NO CORRER
+-- -----------------------------------------------------------------------------
+--  La definición de abajo quedó REEMPLAZADA por la de
+--  FLUJO_REVISIONES_AYUDANTE.sql (13 argumentos, con
+--  p_ayudante_usuario_id), que es la que usa la app.
+--
+--  Problemas que traía la versión vieja:
+--    - Buscaba al destinatario con LIMIT 1 SIN filtrar el rol ni el
+--      estado: el aviso podía terminar en la cuenta de un ayudante,
+--      un rosticero o un usuario desactivado.
+--    - No recibía p_ayudante_usuario_id, así que rompía el flujo de
+--      revisiones (el superadmin asigna, el ayudante manda la
+--      evidencia y el dueño la recibe).
+--    - Si se corre, deja una sobrecarga vieja junto a la nueva y la
+--      llamada de la app puede quedar ambigua.
+--
+--  Versión vigente:  supabase/FLUJO_REVISIONES_AYUDANTE.sql
+--  Limpieza de sobrantes: supabase/FIX_CREAR_REVISION_DUENO.sql
+
 CREATE OR REPLACE FUNCTION public.crear_revision_dueno(
   p_dueno_id BIGINT,
   p_titulo TEXT,
@@ -102,6 +180,7 @@ BEGIN
   RETURN v_id;
 END;
 $$;
+*/
 
 -- 4. Realtime para notificaciones (ya existe, asegurar)
 DO $$

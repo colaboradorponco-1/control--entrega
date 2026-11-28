@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import ProtectedRoute from '../components/ProtectedRoute';
+import AvisosEscritorio from '../components/AvisosEscritorio';
 
 const Login = lazy(() => import('../modules/auth/Login'));
 const RecepcionPollo = lazy(() => import('../modules/planta/RecepcionPollo'));
@@ -10,15 +11,15 @@ const InventarioGeneral = lazy(() => import('../modules/inventario/InventarioGen
 const GestionUsuarios = lazy(() => import('../modules/admin/GestionUsuarios'));
 const GestionSucursales = lazy(() => import('../modules/admin/GestionSucursales'));
 const PedidosSucursal = lazy(() => import('../modules/sucursal/PedidosSucursal'));
-const BandejaAvisosSucursal = lazy(() => import('../modules/sucursal/BandejaAvisosSucursal'));
+const DashboardSucursal = lazy(() => import('../modules/sucursal/DashboardSucursal'));
 const PedidosPlanta = lazy(() => import('../modules/planta/PedidosPlanta'));
 const PedidosDespachador = lazy(() => import('../modules/despacho/PedidosDespachador'));
 const MisSucursalesDueno = lazy(() => import('../modules/dueno/MisSucursalesDueno'));
-const BandejaAvisosDueno = lazy(() => import('../modules/dueno/BandejaAvisosDueno'));
+const DashboardDueno = lazy(() => import('../modules/dueno/DashboardDueno'));
+const ReportesRosticeroDueno = lazy(() => import('../modules/dueno/ReportesRosticeroDueno'));
 const GestionDuenos = lazy(() => import('../modules/admin/GestionDuenos'));
 const GestionProveedores = lazy(() => import('../modules/admin/GestionProveedores'));
 const GestionRutas = lazy(() => import('../modules/admin/GestionRutas'));
-const BandejaAvisos = lazy(() => import('../modules/admin/BandejaAvisos'));
 const RecuperarContrasena = lazy(() => import('../modules/auth/RecuperarContrasena'));
 const NuevaContrasena = lazy(() => import('../modules/auth/NuevaContrasena'));
 const PanelPrincipal = lazy(() => import('../modules/panel/PanelPrincipal'));
@@ -28,6 +29,7 @@ const CapturaPlanilla = lazy(() => import('../modules/superadmin/CapturaPlanilla
 const GestionRevisionesDueno = lazy(() => import('../modules/admin/GestionRevisionesDueno'));
 const BandejaRevisionesAyudante = lazy(() => import('../modules/admin/BandejaRevisionesAyudante'));
 const ReporteRosticero = lazy(() => import('../modules/rosticero/ReporteRosticero'));
+const BandejaNotificaciones = lazy(() => import('../modules/notificaciones/BandejaNotificaciones'));
 
 function CargandoRuta() {
   return (
@@ -41,7 +43,9 @@ export default function AppRouter() {
   return (
     <BrowserRouter>
       <Suspense fallback={<CargandoRuta />}>
-      <Routes>
+        {/* Avisos del escritorio para todos los roles. */}
+        <AvisosEscritorio />
+        <Routes>
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<Login />} />
         <Route path="/recuperar-contrasena" element={<RecuperarContrasena />} />
@@ -65,6 +69,15 @@ export default function AppRouter() {
         />
 
         <Route
+          path="/recepciones-planta"
+          element={
+            <ProtectedRoute rolesPermitidos={['operador_planta', 'administrador', 'superadministrador', 'superadmin']}>
+              <RecepcionPollo />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
           path="/despacho"
           element={
             <ProtectedRoute rolesPermitidos={['despachador', 'administrador']}>
@@ -81,7 +94,6 @@ export default function AppRouter() {
             </ProtectedRoute>
           }
         />
-
         <Route
           path="/sucursal"
           element={
@@ -91,10 +103,10 @@ export default function AppRouter() {
           }
         />
         <Route
-          path="/sucursal/avisos"
+          path="/sucursal/dashboard"
           element={
             <ProtectedRoute rolesPermitidos={['sucursal']}>
-              <BandejaAvisosSucursal />
+              <DashboardSucursal />
             </ProtectedRoute>
           }
         />
@@ -102,7 +114,7 @@ export default function AppRouter() {
         <Route
           path="/admin"
           element={
-            <ProtectedRoute rolesPermitidos={['administrador', 'superadministrador']}>
+            <ProtectedRoute rolesPermitidos={['administrador', 'superadministrador', 'superadmin']}>
               <DashboardAdmin />
             </ProtectedRoute>
           }
@@ -110,7 +122,10 @@ export default function AppRouter() {
         <Route
           path="/admin/pedidos"
           element={
-            <ProtectedRoute rolesPermitidos={['administrador']} excluirSuperadmin>
+            // El superadministrador entra en modo lectura: ve el
+            // pedido (por ejemplo desde un aviso) pero NO lo aprueba
+            // (ese boton solo le sale al rol administrador).
+            <ProtectedRoute rolesPermitidos={['administrador', 'superadministrador', 'superadmin']}>
               <PedidosAdmin />
             </ProtectedRoute>
           }
@@ -133,11 +148,20 @@ export default function AppRouter() {
           }
         />
 
+        {/* Las bandejas viejas por rol ya no son paginas: ahora hay
+            UNA sola bandeja (/notificaciones). Estas rutas redirigen
+            alla para que los enlaces viejos (favoritos, chats, etc.)
+            no se rompan. */}
+        <Route path="/avisos" element={<Navigate to="/notificaciones" replace />} />
+        <Route path="/despacho/avisos" element={<Navigate to="/notificaciones" replace />} />
+        <Route path="/sucursal/avisos" element={<Navigate to="/notificaciones" replace />} />
+        <Route path="/mis-sucursales/avisos" element={<Navigate to="/notificaciones" replace />} />
+
         <Route
-          path="/avisos"
+          path="/notificaciones"
           element={
-            <ProtectedRoute rolesPermitidos={['administrador']} excluirSuperadmin>
-              <BandejaAvisos />
+            <ProtectedRoute>
+              <BandejaNotificaciones />
             </ProtectedRoute>
           }
         />
@@ -187,10 +211,18 @@ export default function AppRouter() {
           }
         />
         <Route
-          path="/mis-sucursales/avisos"
+          path="/dueno/dashboard"
           element={
-            <ProtectedRoute rolesPermitidos={['dueno', 'administrador']}>
-              <BandejaAvisosDueno />
+            <ProtectedRoute rolesPermitidos={['dueno']}>
+              <DashboardDueno />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/dueno/reportes-rosticero"
+          element={
+            <ProtectedRoute rolesPermitidos={['dueno']}>
+              <ReportesRosticeroDueno />
             </ProtectedRoute>
           }
         />
