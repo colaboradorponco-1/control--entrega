@@ -34,9 +34,10 @@ export default function ModalConfirmar({
     titulo = '¿Confirmar acción?',
     mensaje,
     labelConfirmar = 'Confirmar',
-    variante = 'danger',   // 'danger' | 'warning' | 'default'
+    variante = 'danger',   // 'danger' | 'warning' | 'default' | 'success'
     onConfirmar,
     inputMotivo,
+    error = '',
   } = config;
 
   // Un motivo con longitud mínima bloquea el botón de confirmar.
@@ -48,6 +49,7 @@ export default function ModalConfirmar({
     danger: 'bg-red-600 hover:bg-red-700',
     warning: 'bg-amber-500 hover:bg-amber-600',
     default: 'bg-purple-600 hover:bg-purple-700',
+    success: 'bg-emerald-600 hover:bg-emerald-700',
   };
 
   const card = darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-gray-200';
@@ -85,6 +87,17 @@ export default function ModalConfirmar({
 
         {mensaje && (
           <p className={`mb-5 text-sm leading-relaxed ${muted}`}>{mensaje}</p>
+        )}
+
+        {/* Si la accion falla, el error se muestra DENTRO del modal:
+            si queda atras, el usuario ve que no pasa nada. */}
+        {error && (
+          <p
+            role="alert"
+            className="mb-5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-500"
+          >
+            {error}
+          </p>
         )}
 
         {inputMotivo && (

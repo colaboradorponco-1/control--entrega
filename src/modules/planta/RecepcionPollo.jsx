@@ -1,13 +1,13 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { recepcionRepository } from '../../repositories/recepcionRepository';
 import { evidenciasRepository } from '../../repositories/evidenciasRepository';
 import { authRepository } from '../../repositories/AuthRepository';
-import ModalConfirmar from '../../components/ModalConfirmar';
+import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
+import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
 import FirmaCanvas from '../../components/FirmaCanvas';
-import SelectorFoto from '../../components/SelectorFoto';
 import FotosObservaciones from '../../components/FotosObservaciones';
 import { exportarAExcel, exportarAPDF } from '../../utils/exportUtils';
 import {
@@ -18,6 +18,15 @@ import {
 
 const fechaLocal = () => {
   const fecha = new Date();
+  return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`;
+};
+
+// Fecha de hace N dias, en formato YYYY-MM-DD. Se usa para abrir un
+// rango amplio cuando el admin llega desde un aviso (el ingreso puede
+// ser de un dia anterior).
+const fechaLocalHaceDias = (dias) => {
+  const fecha = new Date();
+  fecha.setDate(fecha.getDate() - dias);
   return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`;
 };
 
@@ -35,20 +44,22 @@ const fechaBonita = (valor) => (
 
 export default function RecepcionPollo() {
   const navigate = useNavigate();
+  const [parametrosUrl] = useSearchParams();
   const { perfil } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
+  const rol = perfil?.roles?.nombre;
+  const puedeRegistrar = rol === 'operador_planta';
   const [proveedores, setProveedores] = useState([]);
   const [historial, setHistorial] = useState([]);
   const [cargando, setCargando] = useState(false);
   const [cargandoHistorial, setCargandoHistorial] = useState(true);
   const [procesandoArchivoId, setProcesandoArchivoId] = useState(null);
   const [mensaje, setMensaje] = useState(null);
-  const [confirmacionArchivo, setConfirmacionArchivo] = useState(null);
   const [fechaDesde, setFechaDesde] = useState(fechaLocal);
   const [fechaHasta, setFechaHasta] = useState(fechaLocal);
   const [busqueda, setBusqueda] = useState('');
-  const [verArchivadas, setVerArchivadas] = useState(false);
-  const [archivoDisponible, setArchivoDisponible] = useState(false);
+  const [verArchivadasPersonales, setVerArchivadasPersonales] = useState(false);
+  const archivoPersonal = useArchivoPersonal(TIPOS_ARCHIVO_PERSONAL.RECEPCIONES_PLANTA);
 
   const [proveedorId, setProveedorId] = useState('');
   const [numeroRecibo, setNumeroRecibo] = useState('');
@@ -58,11 +69,13 @@ export default function RecepcionPollo() {
   const [entregadoPor, setEntregadoPor] = useState('');
   const [recibidoPor, setRecibidoPor] = useState('');
   const [observaciones, setObservaciones] = useState('');
+  const [cantidadLotes, setCantidadLotes] = useState('');
 
-  // Evidencia: una foto y dos firmas, la de quien trae y la de quien recibe
-  const [foto, setFoto] = useState(null);
+  // Evidencia del lote y las firmas de entrega y recepción.
+  const [fotosLote, setFotosLote] = useState([]);
   const [firmaEntrega, setFirmaEntrega] = useState(null);
   const [firmaRecepcion, setFirmaRecepcion] = useState(null);
+  const [formularioReset, setFormularioReset] = useState(0);
   const [fotosExtra, setFotosExtra] = useState([]);
   const [viendo, setViendo] = useState(null);
 
@@ -77,27 +90,39 @@ export default function RecepcionPollo() {
     try {
       setCargandoHistorial(true);
       const [listProveedores, resultadoHistorial] = await Promise.all([
-        recepcionRepository.obtenerProveedores(),
+        puedeRegistrar ? recepcionRepository.obtenerProveedores() : Promise.resolve([]),
         recepcionRepository.obtenerHistorialRecepciones({
           desde: fechaDesde,
           hasta: fechaHasta,
-          archivadas: verArchivadas,
         }),
       ]);
       setProveedores(listProveedores);
-      setHistorial(resultadoHistorial.recepciones);
-      setArchivoDisponible(resultadoHistorial.archivoDisponible);
+      setHistorial(resultadoHistorial.recepciones.filter((registro) => (
+        archivoPersonal.ids.has(String(registro.id)) === verArchivadasPersonales
+      )));
     } catch (err) {
       console.error('Error al cargar datos:', err);
       setMensaje({ tipo: 'error', texto: err.message || 'No se pudieron cargar proveedores y recepciones.' });
     } finally {
       setCargandoHistorial(false);
     }
-  }, [fechaDesde, fechaHasta, verArchivadas]);
+  }, [archivoPersonal.ids, fechaDesde, fechaHasta, verArchivadasPersonales, puedeRegistrar]);
 
   useEffect(() => {
     cargarDatos();
   }, [cargarDatos]);
+
+  // Cuando el admin llega desde un aviso ("Nuevo ingreso de planta"),
+  // la URL trae ?buscar=<numero de recibo>. Se busca ese recibo y se
+  // abre un rango de fechas amplio (el ingreso puede ser de un dia
+  // anterior, y la pantalla arranca filtrando solo por hoy).
+  const buscarDesdeAviso = parametrosUrl.get('buscar');
+  useEffect(() => {
+    if (!buscarDesdeAviso) return;
+    setBusqueda(buscarDesdeAviso);
+    setFechaDesde(fechaLocalHaceDias(90));
+    setFechaHasta(fechaLocal());
+  }, [buscarDesdeAviso]);
 
   useEffect(() => {
     if (mensaje?.tipo !== 'exito') return undefined;
@@ -125,6 +150,7 @@ export default function RecepcionPollo() {
   }, [busqueda, historial]);
 
   const limpiarFormulario = () => {
+    setProveedorId('');
     setNumeroRecibo('');
     setKilos('');
     setUnidades('');
@@ -132,15 +158,48 @@ export default function RecepcionPollo() {
     setEntregadoPor('');
     setRecibidoPor(perfil?.nombre_completo || '');
     setObservaciones('');
-    setFoto(null);
+    setCantidadLotes('');
+    setFotosLote([]);
     setFirmaEntrega(null);
     setFirmaRecepcion(null);
     setFotosExtra([]);
+    setFormularioReset((version) => version + 1);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setMensaje(null);
+
+    if (!proveedorId) {
+      setMensaje({ tipo: 'error', texto: 'Selecciona el proveedor del lote' });
+      return;
+    }
+    if (!numeroRecibo.trim()) {
+      setMensaje({ tipo: 'error', texto: 'Escribe el número de recibo o nota' });
+      return;
+    }
+
+    const unidadesNumero = Number(unidades);
+    const kilosNumero = Number(kilos);
+    const precioNumero = Number(precioPorKilo);
+    const cantidadLotesNumero = Number(cantidadLotes);
+
+    if (!Number.isInteger(unidadesNumero) || unidadesNumero < 1) {
+      setMensaje({ tipo: 'error', texto: 'Las unidades deben ser un número entero mayor a cero' });
+      return;
+    }
+    if (!Number.isFinite(kilosNumero) || kilosNumero <= 0) {
+      setMensaje({ tipo: 'error', texto: 'Los kilos deben ser mayores a cero' });
+      return;
+    }
+    if (!Number.isFinite(precioNumero) || precioNumero <= 0) {
+      setMensaje({ tipo: 'error', texto: 'El precio por kilo debe ser mayor a cero' });
+      return;
+    }
+    if (!Number.isInteger(cantidadLotesNumero) || cantidadLotesNumero < 1) {
+      setMensaje({ tipo: 'error', texto: 'Escribe cuántos lotes llegan' });
+      return;
+    }
 
     // Aviso antes de subir nada: si falta la firma, no tiene
     // sentido gastar datos moviendo archivos al servidor.
@@ -148,8 +207,12 @@ export default function RecepcionPollo() {
       setMensaje({ tipo: 'error', texto: 'Escribe quién trae el pollo' });
       return;
     }
-    if (!foto) {
-      setMensaje({ tipo: 'error', texto: 'Adjunta la foto del lote que está llegando' });
+    if (!fotosLote.length) {
+      setMensaje({ tipo: 'error', texto: 'Adjunta al menos una foto del lote que está llegando' });
+      return;
+    }
+    if (fotosLote.length > 7 || fotosExtra.length > 14) {
+      setMensaje({ tipo: 'error', texto: 'El máximo es 7 fotos del lote y 14 fotos de observación' });
       return;
     }
     if (!firmaEntrega) {
@@ -170,15 +233,16 @@ export default function RecepcionPollo() {
     try {
       await recepcionRepository.registrarLote({
         proveedor_id: proveedorId,
-        numero_recibo: numeroRecibo,
-        kilos,
-        unidades,
-        precio_por_kilo: precioPorKilo,
-        observaciones,
-        entregado_por: entregadoPor,
-        recibido_por: recibidoPor,
+        numero_recibo: numeroRecibo.trim(),
+        kilos: kilosNumero,
+        unidades: unidadesNumero,
+        precio_por_kilo: precioNumero,
+        cantidadLotes: cantidadLotesNumero,
+        observaciones: observaciones.trim(),
+        entregado_por: entregadoPor.trim(),
+        recibido_por: recibidoPor.trim(),
         fotosExtra,
-        foto,
+        fotosLote,
         firmaEntrega: evidenciasRepository.dataUrlABlob(firmaEntrega),
         firmaRecepcion: evidenciasRepository.dataUrlABlob(firmaRecepcion),
       });
@@ -223,6 +287,7 @@ export default function RecepcionPollo() {
         ['Recibo', row.numero_recibo],
         ['Fecha', fechaBonita(row.fecha)],
         ['Proveedor', proveedor],
+        ['Cantidad de lotes', row.cantidad_lotes],
         ['Unidades', `${row.unidades} u`],
         ['Kilos', `${row.kilos} kg`],
         ['Precio por kilo', `Bs ${row.precio_por_kilo}`],
@@ -281,6 +346,7 @@ export default function RecepcionPollo() {
       Fecha: row.fecha,
       Recibo: row.numero_recibo,
       Proveedor: row.proveedores?.nombre || 'Sin proveedor',
+      Lotes: Number(row.cantidad_lotes || 0),
       Unidades: Number(row.unidades || 0),
       Kilos: Number(row.kilos || 0),
       'Promedio kg/unidad': Number(row.promedio_kilo_unidad || 0),
@@ -294,11 +360,12 @@ export default function RecepcionPollo() {
   };
 
   const exportarPdf = () => {
-    const columnas = ['Fecha', 'Recibo', 'Proveedor', 'Unidades', 'Kilos', 'Precio/kg', 'Total'];
+    const columnas = ['Fecha', 'Recibo', 'Proveedor', 'Lotes', 'Unidades', 'Kilos', 'Precio/kg', 'Total'];
     const filas = historialFiltrado.map((row) => [
       fechaBonita(row.fecha),
       row.numero_recibo,
       row.proveedores?.nombre || 'Sin proveedor',
+      row.cantidad_lotes || 0,
       `${row.unidades} u`,
       `${row.kilos} kg`,
       `Bs ${row.precio_por_kilo}`,
@@ -307,26 +374,27 @@ export default function RecepcionPollo() {
     exportarAPDF(columnas, filas, 'Ingresos de Planta', 'Ingresos_Planta');
   };
 
-  const cambiarArchivoRecepcion = async (row) => {
-    const archivada = !row.archivado;
-    const accion = archivada ? 'archivar' : 'restaurar';
-
+  const restaurarRecepcionPersonal = async (row) => {
     try {
       setProcesandoArchivoId(row.id);
-      await recepcionRepository.cambiarArchivoRecepcion({
-        recepcionId: row.id,
-        archivada,
-      });
-      setMensaje({
-        tipo: 'exito',
-        texto: `Recibo ${archivada ? 'archivado' : 'restaurado'}; el inventario no fue modificado.`,
-      });
-      setConfirmacionArchivo(null);
+      await archivoPersonal.restaurar(row.id);
+      setMensaje({ tipo: 'exito', texto: `Recibo ${row.numero_recibo} restaurado en tu bandeja.` });
       await cargarDatos();
     } catch (err) {
-      console.error(`No se pudo ${accion} el recibo:`, err);
-      setConfirmacionArchivo(null);
-      setMensaje({ tipo: 'error', texto: err.message || `No se pudo ${accion} el recibo.` });
+      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo restaurar el recibo en tu bandeja.' });
+    } finally {
+      setProcesandoArchivoId(null);
+    }
+  };
+
+  const ocultarRecepcionPersonal = async (row) => {
+    try {
+      setProcesandoArchivoId(row.id);
+      await archivoPersonal.archivar(row.id);
+      setMensaje({ tipo: 'exito', texto: `Recibo ${row.numero_recibo} oculto solo para tu cuenta.` });
+      await cargarDatos();
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo ocultar el recibo.' });
     } finally {
       setProcesandoArchivoId(null);
     }
@@ -343,10 +411,6 @@ export default function RecepcionPollo() {
   const muted = darkMode ? 'text-slate-400' : 'text-gray-500';
   const strong = darkMode ? 'text-white' : 'text-gray-900';
   const normal = darkMode ? 'text-slate-300' : 'text-gray-700';
-  const rol = perfil?.roles?.nombre;
-  const puedeArchivar = rol === 'operador_planta'
-    || rol === 'superadmin'
-    || rol === 'superadministrador';
   const totalesHistorial = historialFiltrado.reduce((totales, row) => ({
     unidades: totales.unidades + Number(row.unidades || 0),
     kilos: totales.kilos + Number(row.kilos || 0),
@@ -359,10 +423,13 @@ export default function RecepcionPollo() {
       <div className={`flex flex-col md:flex-row justify-between items-start md:items-center p-4 md:p-6 rounded-2xl shadow mb-6 md:mb-8 border gap-4 transition-colors duration-300 ${card}`}>
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-amber-500 font-semibold text-xs uppercase tracking-wider mb-1">
-            <PackagePlus size={16} className="shrink-0" /> Módulo de Planta
+            <PackagePlus size={16} className="shrink-0" /> {puedeRegistrar ? 'Módulo de Planta' : 'Comprobantes de planta'}
           </div>
           <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight break-words">Recepción de Pollo</h1>
-          <p className={`text-xs sm:text-sm mt-1 ${muted}`}>Operador: <span className={`font-medium ${strong}`}>{perfil?.nombre_completo}</span></p>
+          <p className={`text-xs sm:text-sm mt-1 ${muted}`}>
+            {puedeRegistrar ? 'Operador' : 'Consulta e impresión'}:{' '}
+            <span className={`font-medium ${strong}`}>{perfil?.nombre_completo}</span>
+          </p>
         </div>
         <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
           <button
@@ -400,12 +467,34 @@ export default function RecepcionPollo() {
           <span>{mensaje.texto}</span>
         </div>
       )}
+      {archivoPersonal.error && (
+        <div className={`mb-4 rounded-xl border p-3 text-sm ${darkMode ? 'border-amber-500/40 bg-amber-950/30 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+          No se pudo cargar tu archivo personal. Ejecuta ARCHIVO_PERSONAL_HISTORIALES.sql en Supabase. {archivoPersonal.error}
+        </div>
+      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
+      {!puedeRegistrar && (
+        <p className={`mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm ${darkMode ? 'text-amber-200' : 'text-amber-800'}`}>
+          Vista de consulta: puedes revisar e imprimir comprobantes. Los ingresos nuevos se registran desde el operador de planta.
+        </p>
+      )}
+
+      {buscarDesdeAviso && (
+        <p className={`mb-6 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm ${darkMode ? 'text-emerald-200' : 'text-emerald-800'}`}>
+          <Search size={16} className="shrink-0" />
+          <span>
+            Mostrando el recibo <strong>{buscarDesdeAviso}</strong>, el del aviso que abriste.
+            Para ver todos los ingresos, borra la busqueda y pon el rango de fechas.
+          </span>
+        </p>
+      )}
+
+      <div className={`grid grid-cols-1 gap-6 lg:gap-8 ${puedeRegistrar ? 'lg:grid-cols-3' : ''}`}>
         {/* Formulario */}
+        {puedeRegistrar && (
         <div className={`p-5 md:p-6 rounded-2xl shadow border transition-colors duration-300 lg:col-span-1 ${card}`}>
-          <h2 className={`text-lg font-bold mb-6 border-b pb-3 ${strong} ${divider}`}>Nuevo Ingreso</h2>
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <h2 className={`text-lg font-bold mb-4 border-b pb-3 ${strong} ${divider}`}>Nuevo Ingreso</h2>
+          <form onSubmit={handleSubmit} className="space-y-3">
             <div>
               <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>Proveedor</label>
               <select
@@ -431,6 +520,23 @@ export default function RecepcionPollo() {
                   value={numeroRecibo}
                   onChange={(e) => setNumeroRecibo(e.target.value)}
                   placeholder="Ej: REC-1024"
+                  className={`w-full pl-11 pr-4 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 transition ${input}`}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>Cantidad de lotes</label>
+              <div className="relative">
+                <PackagePlus className={`absolute left-3.5 top-3.5 ${muted}`} size={18} />
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  step="1"
+                  value={cantidadLotes}
+                  onChange={(e) => setCantidadLotes(e.target.value)}
+                  placeholder="¿Cuántos lotes son?"
                   className={`w-full pl-11 pr-4 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 transition ${input}`}
                 />
               </div>
@@ -479,7 +585,7 @@ export default function RecepcionPollo() {
                   type="number"
                   step="0.01"
                   required
-                  min="0"
+                  min="0.01"
                   value={precioPorKilo}
                   onChange={(e) => setPrecioPorKilo(e.target.value)}
                   placeholder="0.00"
@@ -531,23 +637,28 @@ export default function RecepcionPollo() {
             </div>
 
             <div>
-              <SelectorFoto
-                etiqueta="Foto del lote"
-                ayuda="Puedes tomarla con la camara o buscarla en la galeria"
+              <FotosObservaciones
+                fotos={fotosLote}
+                onCambio={setFotosLote}
+                etiqueta="Fotos del lote"
+                maximo={7}
                 theme={{ borde: input, texto: label, tenue: muted, hoja: card }}
-                onSeleccionar={setFoto}
                 onError={(texto) => setMensaje({ tipo: 'error', texto })}
               />
             </div>
 
             <FirmaCanvas
+              key={`entrega-${formularioReset}`}
               titulo="Firma de quien trae"
+              alto={140}
               theme={{ card: 'bg-white', borde: 'border-slate-300', texto: label, tenue: muted }}
               onCambio={(dataUrl) => setFirmaEntrega(dataUrl)}
             />
 
             <FirmaCanvas
+              key={`recepcion-${formularioReset}`}
               titulo="Firma de quien recibe"
+              alto={140}
               theme={{ card: 'bg-white', borde: 'border-slate-300', texto: label, tenue: muted }}
               onCambio={(dataUrl) => setFirmaRecepcion(dataUrl)}
             />
@@ -571,26 +682,29 @@ export default function RecepcionPollo() {
             <FotosObservaciones
               fotos={fotosExtra}
               onCambio={setFotosExtra}
+              etiqueta="Fotos de observación"
+              maximo={14}
               onError={(texto) => setMensaje({ tipo: 'error', texto })}
               theme={{ borde: input, texto: label, tenue: muted, hoja: card }}
             />
 
-            <button
+            {puedeRegistrar && <button
               type="submit"
               disabled={cargando}
               className="w-full bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-bold py-3.5 rounded-xl transition shadow-lg shadow-amber-500/25 disabled:opacity-50 text-sm uppercase tracking-wide mt-2"
             >
               {cargando ? 'Guardando...' : 'Registrar Ingreso'}
-            </button>
+            </button>}
           </form>
         </div>
+        )}
 
         {/* Historial */}
-        <div className={`p-5 md:p-6 rounded-2xl shadow border transition-colors duration-300 lg:col-span-2 flex flex-col ${card}`}>
+        <div className={`p-5 md:p-6 rounded-2xl shadow border transition-colors duration-300 ${puedeRegistrar ? 'lg:col-span-2' : ''} flex flex-col ${card}`}>
           <div className={`mb-4 border-b pb-4 ${divider}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className={`text-lg font-bold ${strong}`}>
-                {verArchivadas ? 'Ingresos archivados' : 'Historial de ingresos'}
+                {verArchivadasPersonales ? 'Mi papelera de ingresos' : 'Historial de ingresos'}
               </h2>
               <span className="text-xs font-semibold px-2.5 py-1 bg-amber-500/10 text-amber-500 rounded-lg border border-amber-500/20">
                 {historialFiltrado.length} registros
@@ -631,13 +745,10 @@ export default function RecepcionPollo() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setVerArchivadas((actual) => !actual)}
-                  disabled={!archivoDisponible}
-                  title={!archivoDisponible ? 'Ejecuta la migración SQL para habilitar el archivado' : undefined}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition disabled:opacity-40 ${input}`}
+                  onClick={() => setVerArchivadasPersonales((actual) => !actual)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${input}`}
                 >
-                  {verArchivadas ? <ArchiveRestore size={14} /> : <Archive size={14} />}
-                  {verArchivadas ? 'Ver activos' : 'Ver archivados'}
+                  <Archive size={14} /> {verArchivadasPersonales ? 'Volver a mi bandeja' : 'Mi papelera'}
                 </button>
                 <button
                   type="button"
@@ -659,12 +770,6 @@ export default function RecepcionPollo() {
                 </button>
               </div>
             </div>
-            {!archivoDisponible && (
-              <p role="status" className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                El historial funciona, pero para habilitar archivo y restauración ejecuta
-                {' '}supabase/RECEPCIONES_PLANTA_ARCHIVAR.sql en Supabase.
-              </p>
-            )}
             <p className={`mt-3 text-xs ${muted}`}>
               {totalesHistorial.unidades} unidades · {totalesHistorial.kilos.toFixed(2)} kg · Bs {totalesHistorial.monto.toFixed(2)}
               {' '}en los resultados filtrados. Archivar no modifica el inventario.
@@ -674,7 +779,7 @@ export default function RecepcionPollo() {
             <p className={`text-center py-12 ${muted}`}>Cargando ingresos...</p>
           ) : historialFiltrado.length === 0 ? (
             <p className={`text-center py-12 ${muted}`}>
-              No hay ingresos {verArchivadas ? 'archivados' : 'activos'} para las fechas y búsqueda seleccionadas.
+              No hay ingresos {verArchivadasPersonales ? 'en tu papelera' : 'en el historial'} para las fechas y búsqueda seleccionadas.
             </p>
           ) : (
             <div className={`overflow-x-auto rounded-xl border -mx-5 md:mx-0 ${divider}`}>
@@ -684,6 +789,7 @@ export default function RecepcionPollo() {
                     <th className="p-3 md:p-3.5">Fecha</th>
                     <th className="p-3 md:p-3.5">Recibo</th>
                     <th className="p-3 md:p-3.5">Proveedor</th>
+                    <th className="p-3 md:p-3.5">Lotes</th>
                     <th className="p-3 md:p-3.5">Unidades</th>
                     <th className="p-3 md:p-3.5">Kilos</th>
                     <th className="p-3 md:p-3.5">Total</th>
@@ -697,19 +803,21 @@ export default function RecepcionPollo() {
                       <td className="p-3 md:p-3.5">{fechaBonita(row.fecha)}</td>
                       <td className={`p-3 md:p-3.5 font-semibold ${strong}`}>{row.numero_recibo}</td>
                       <td className="p-3 md:p-3.5">{row.proveedores?.nombre || 'Sin proveedor'}</td>
+                      <td className="p-3 md:p-3.5">{row.cantidad_lotes || '—'}</td>
                       <td className="p-3 md:p-3.5">{row.unidades} u</td>
                       <td className="p-3 md:p-3.5">{row.kilos} kg</td>
                       <td className="p-3 md:p-3.5 font-bold text-emerald-500">Bs {row.total_monto}</td>
                       <td className="p-3 md:p-3.5">
                         <div className="flex flex-wrap gap-1.5">
-                          {row.foto_url && (
+                          {(row.fotos_lote?.length ? row.fotos_lote : row.foto_url ? [row.foto_url] : []).map((ruta, index) => (
                             <button
-                              onClick={() => verEvidencia('Foto del lote', row.foto_url)}
+                              key={ruta}
+                              onClick={() => verEvidencia(`Foto del lote ${index + 1}`, ruta)}
                               className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold border ${input}`}
                             >
-                              <Eye size={11} /> Foto
+                              <Eye size={11} /> Lote {index + 1}
                             </button>
-                          )}
+                          ))}
                           {row.firma_entrega_url && (
                             <button
                               onClick={() => verEvidencia('Firma de quien trae', row.firma_entrega_url)}
@@ -726,14 +834,15 @@ export default function RecepcionPollo() {
                               <Eye size={11} /> Firma recibe
                             </button>
                           )}
-                          {row.fotos_extra?.length > 0 && (
+                          {row.fotos_extra?.map((ruta, index) => (
                             <button
-                              onClick={() => verEvidencia(`Fotos de apoyo (${row.fotos_extra.length})`, row.fotos_extra[0])}
+                              key={ruta}
+                              onClick={() => verEvidencia(`Foto de observación ${index + 1}`, ruta)}
                               className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold border ${input}`}
                             >
-                              <Eye size={11} /> +{row.fotos_extra.length} fotos
+                              <Eye size={11} /> Obs. {index + 1}
                             </button>
-                          )}
+                          ))}
                         </div>
                         {row.entregado_por_nombre && (
                           <p className={`text-[10px] mt-1 ${muted}`}>
@@ -752,25 +861,25 @@ export default function RecepcionPollo() {
                           >
                             <Printer size={13} /> Imprimir
                           </button>
-                          {puedeArchivar && archivoDisponible && (
+                          {verArchivadasPersonales ? (
                             <button
                               type="button"
-                              onClick={() => setConfirmacionArchivo({
-                                titulo: verArchivadas ? 'Restaurar ingreso' : 'Archivar ingreso',
-                                mensaje: verArchivadas
-                                  ? `¿Deseas restaurar el recibo ${row.numero_recibo}? Volverá a la lista de ingresos activos. El inventario no cambiará.`
-                                  : `¿Deseas archivar el recibo ${row.numero_recibo}? Podrás consultarlo o restaurarlo después. El inventario no cambiará.`,
-                                labelConfirmar: verArchivadas ? 'Restaurar recibo' : 'Archivar recibo',
-                                variante: 'warning',
-                                onConfirmar: () => cambiarArchivoRecepcion(row),
-                              })}
+                              onClick={() => restaurarRecepcionPersonal(row)}
                               disabled={procesandoArchivoId === row.id}
-                              title={verArchivadas ? 'Restaurar recibo' : 'Archivar recibo'}
-                              aria-label={`${verArchivadas ? 'Restaurar' : 'Archivar'} recibo ${row.numero_recibo}`}
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold disabled:opacity-50 ${verArchivadas ? 'border-cyan-500/30 text-cyan-600' : 'border-slate-500/30 text-slate-500'}`}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold disabled:opacity-50 ${input}`}
+                              title="Restaurar solo para mí"
                             >
-                              {verArchivadas ? <ArchiveRestore size={13} /> : <Archive size={13} />}
-                              {procesandoArchivoId === row.id ? 'Guardando...' : verArchivadas ? 'Restaurar' : 'Archivar'}
+                              <ArchiveRestore size={13} /> Restaurar de mi papelera
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => ocultarRecepcionPersonal(row)}
+                              disabled={procesandoArchivoId === row.id}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold disabled:opacity-50 ${input}`}
+                              title="Ocultar solo para mí; los demás seguirán viendo este ingreso"
+                            >
+                              <Archive size={13} /> Mover a mi papelera
                             </button>
                           )}
                         </div>
@@ -783,13 +892,6 @@ export default function RecepcionPollo() {
           )}
         </div>
       </div>
-
-      {/* Visor de evidencia del lote */}
-      <ModalConfirmar
-        config={confirmacionArchivo}
-        onCerrar={() => setConfirmacionArchivo(null)}
-        cargando={procesandoArchivoId !== null}
-      />
 
       {viendo && (
         <div

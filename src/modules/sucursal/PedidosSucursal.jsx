@@ -4,22 +4,30 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { pedidosRepository } from '../../repositories/pedidosRepository';
 import { authRepository } from '../../repositories/AuthRepository';
+import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
+import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
 import { evidenciasRepository } from '../../repositories/evidenciasRepository';
 import { supabase } from '../../config/supabaseClient';
 import {
   LogOut, Sun, Moon, X, ArrowLeft, CheckCircle, AlertCircle,
   ShoppingCart, PackageCheck, Truck, Loader2, CalendarDays, Ban, Boxes, Store,
   Camera, FileCheck2, Images, RefreshCw, Inbox,
-  History, XCircle, ChevronDown, Archive, ArchiveRestore, Trash2,
+  History, XCircle, ChevronDown, Archive, ArchiveRestore,
   Search, Download, TrendingUp
 } from 'lucide-react';
-import FotosObservaciones from '../../components/FotosObservaciones';
+import FotosObservaciones, { MAXIMO_FOTOS_OBSERVACIONES } from '../../components/FotosObservaciones';
 import FormularioRecepcion from '../../components/FormularioRecepcion';
 import EntregasDirectas from './EntregasDirectas';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
-import ModalConfirmar from '../../components/ModalConfirmar';
 import Skeleton from '../../components/Skeleton';
-import { stockCrudoActualSucursal } from '../../utils/inventarioSucursal';
+import { obtenerEstimacionPedido } from '../../utils/estimacionPedido';
+import { puedeCrearPedidoHastaLas16 } from '../../utils/horarioPedidos';
+import {
+  calcularResumenPedidosSucursal,
+  HORAS_REPORTE_ENTREGA,
+  horasRestantesReporte,
+  puedeEnviarObservacionesEntrega,
+} from '../../utils/resumenPedidosSucursal';
 import InventarioDiarioSucursal from './InventarioDiarioSucursal';
 import VentasDiariasSucursal from './VentasDiariasSucursal';
 
@@ -38,69 +46,19 @@ const ESTADOS = {
 // la sucursal lo rechazo.
 const ESTADOS_FINALIZADOS = ['ENTREGADO', 'CANCELADO', 'RECHAZADO'];
 
-// El reporte de entrega queda disponible 7 dias desde la recepcion:
-// el reporte documenta como llego el pollo, asi que la sucursal
-// necesita margen para revisarlo. Coincide con el limite de la base.
-const DIAS_REPORTE = 7;
-const VENTANA_REPORTE = DIAS_REPORTE * 24 * 60 * 60 * 1000;
-
-const puedeEnviarObservacionesEntrega = (recibidoEn, ahora) => {
-  if (!recibidoEn) return false;
-  const recibido = new Date(recibidoEn).getTime();
-  if (!Number.isFinite(recibido)) return false;
-  return ahora - recibido <= VENTANA_REPORTE;
-};
-
-// Cuantas horas quedan para mandar el reporte. Se muestra en el
-// formulario para que se vea cuando se esta por vencer.
-const horasRestantesReporte = (recibidoEn, ahora) => {
-  if (!recibidoEn) return 0;
-  const recibido = new Date(recibidoEn).getTime();
-  if (!Number.isFinite(recibido)) return 0;
-  const limite = recibido + VENTANA_REPORTE;
-  return Math.max(0, Math.ceil((limite - ahora) / (60 * 60 * 1000)));
-};
-
-const fechaBoliviaISO = (fecha = new Date()) => {
-  const partes = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/La_Paz',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(fecha);
-  const valor = (tipo) => partes.find((parte) => parte.type === tipo)?.value;
-  return `${valor('year')}-${valor('month')}-${valor('day')}`;
-};
-
-const rangoSemanaBolivia = (fecha = new Date()) => {
-  const hoy = fechaBoliviaISO(fecha);
-  const [anio, mes, dia] = hoy.split('-').map(Number);
-  const cursor = new Date(Date.UTC(anio, mes - 1, dia));
-  const desplazamiento = (cursor.getUTCDay() + 6) % 7;
-  const lunes = new Date(cursor);
-  lunes.setUTCDate(cursor.getUTCDate() - desplazamiento);
-  const domingo = new Date(lunes);
-  domingo.setUTCDate(lunes.getUTCDate() + 6);
-  return {
-    desde: lunes.toISOString().slice(0, 10),
-    hasta: domingo.toISOString().slice(0, 10),
-  };
-};
-
-const formatearFechaCorta = (iso) => (
-  new Date(`${iso}T12:00:00`).toLocaleDateString('es-BO', { day: '2-digit', month: 'short' })
-);
-
-const ESTADOS_PRODUCTO = [
-  { valor: 'FRESCO', label: 'Fresco y refrigerado' },
+const ESTADOS_PROBLEMA = [
   { valor: 'TIBIO', label: 'Fresco, pero tibio' },
   { valor: 'EMBALAJE', label: 'Embalaje dañado o húmedo' },
   { valor: 'DETERIORO', label: 'Presenta deterioro' },
-  { valor: 'OTRO', label: 'Otro' },
+  { valor: 'OTRO', label: 'Otro problema' },
 ];
 
 const ETIQUETA_ESTADO_PRODUCTO = Object.fromEntries(
-  ESTADOS_PRODUCTO.map((opcion) => [opcion.valor, opcion.label])
+  [
+    { valor: 'CONFORME', label: 'Todo me llegó bien' },
+    { valor: 'FRESCO', label: 'Fresco y refrigerado' },
+    ...ESTADOS_PROBLEMA,
+  ].map((opcion) => [opcion.valor, opcion.label])
 );
 
 const PASOS_SEGUIMIENTO = [
@@ -118,6 +76,7 @@ const FILTROS_ACTIVOS = [
   { id: 'en_camino', label: 'En camino', estados: ['RECOGIDO'] },
   { id: 'por_recibir', label: 'Por recibir', estados: ['APROBADO', 'EN_PREPARACION', 'LISTO'] },
 ];
+const VISTAS_DESDE_PANEL = new Set(['pedidos', 'historial', 'entregas', 'inventario', 'ventas']);
 
 export default function PedidosSucursal() {
   const { perfil } = useAuth();
@@ -127,76 +86,40 @@ export default function PedidosSucursal() {
 
   const [pedidos, setPedidos] = useState([]);
   const [cargando, setCargando] = useState(true);
-  const [vista, setVista] = useState('pedidos');
+  const [vista, setVista] = useState(() => {
+    const solicitada = searchParams.get('vista');
+    return VISTAS_DESDE_PANEL.has(solicitada) ? solicitada : 'pedidos';
+  });
   const [actualizando, setActualizando] = useState(false);
   const [actualizacionEnVivo, setActualizacionEnVivo] = useState(false);
   const [mensaje, setMensaje] = useState(null);
   const [enviando, setEnviando] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());
   const [observacionesEntrega, setObservacionesEntrega] = useState({});
+  const [modoEntrega, setModoEntrega] = useState({});
   const [estadoEntrega, setEstadoEntrega] = useState({});
   const [fotosEntrega, setFotosEntrega] = useState({});
   const [enviandoObservacionPedido, setEnviandoObservacionPedido] = useState(null);
   const [errorReporte, setErrorReporte] = useState({});
   const [reporteAbierto, setReporteAbierto] = useState(null);
   const [aprobandoPedido, setAprobandoPedido] = useState(null);
-  const [pedidoAConfirmar, setPedidoAConfirmar] = useState(null);
-  const [inventarioSucursal, setInventarioSucursal] = useState(null);
-
-  useEffect(() => {
-    const sucursalId = perfil?.sucursal_id;
-    if (!sucursalId) return;
-    const cargar = async () => {
-      try {
-        const hoy = fechaBoliviaISO();
-        const { data } = await supabase
-          .from('inventario_sucursal')
-          .select('*')
-          .eq('sucursal_id', sucursalId)
-          .eq('fecha', hoy)
-          .maybeSingle();
-        setInventarioSucursal(data);
-      } catch (e) {
-        console.error('Error cargando inventario:', e);
-      }
-    };
-    cargar();
-
-    const canal = supabase
-      .channel(`sucursal-inventario-resumen-${sucursalId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'inventario_sucursal',
-          filter: `sucursal_id=eq.${sucursalId}`,
-        },
-        cargar,
-      )
-      .subscribe();
-
-    return () => { supabase.removeChannel(canal); };
-  }, [perfil?.sucursal_id]);
   const [mostrarEmergencia, setMostrarEmergencia] = useState(false);
   const [enviandoEmergencia, setEnviandoEmergencia] = useState(false);
+  const [disponibilidadEmergencia, setDisponibilidadEmergencia] = useState(null);
+  const [cargandoDisponibilidadEmergencia, setCargandoDisponibilidadEmergencia] = useState(false);
+  const [errorDisponibilidadEmergencia, setErrorDisponibilidadEmergencia] = useState('');
   const [formEmergencia, setFormEmergencia] = useState({ unidades: '', observaciones: '' });
-  const [rechazando, setRechazando] = useState(null);
-  const [fotosRechazo, setFotosRechazo] = useState([]);
-  const [motivoRechazo, setMotivoRechazo] = useState('');
-  const [enviandoRechazo, setEnviandoRechazo] = useState(false);
+  const [cancelandoEmergencia, setCancelandoEmergencia] = useState(null);
   const [expandidoHistorial, setExpandidoHistorial] = useState(null);
   const [filtroActivos, setFiltroActivos] = useState('todos');
   const [fechaDesde, setFechaDesde] = useState('');
   const [fechaHasta, setFechaHasta] = useState('');
   const [busquedaHistorial, setBusquedaHistorial] = useState('');
-  const [verArchivados, setVerArchivados] = useState(false);
+  const [verArchivadosPersonales, setVerArchivadosPersonales] = useState(false);
   const [procesandoArchivo, setProcesandoArchivo] = useState(null);
-  const [porEliminar, setPorEliminar] = useState(null);
-  const [eliminando, setEliminando] = useState(false);
   const [seleccionados, setSeleccionados] = useState([]);
   const [procesandoMasivo, setProcesandoMasivo] = useState(false);
-  const [confirmarEliminarMasivo, setConfirmarEliminarMasivo] = useState(false);
+  const archivoPersonal = useArchivoPersonal(TIPOS_ARCHIVO_PERSONAL.PEDIDOS);
 
   const [recibiendo, setRecibiendo] = useState(null);
   const [formRecepcion, setFormRecepcion] = useState({
@@ -209,6 +132,20 @@ export default function PedidosSucursal() {
   const [firma, setFirma] = useState(null);
   const [viendoEvidencia, setViendoEvidencia] = useState(null);
   const cargaEnCurso = useRef(false);
+
+  useEffect(() => {
+    if (!recibiendo) return undefined;
+    const overflowAnterior = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const cerrarConEscape = (evento) => {
+      if (evento.key === 'Escape' && !enviando) setRecibiendo(null);
+    };
+    document.addEventListener('keydown', cerrarConEscape);
+    return () => {
+      document.body.style.overflow = overflowAnterior;
+      document.removeEventListener('keydown', cerrarConEscape);
+    };
+  }, [recibiendo, enviando]);
 
   const card = darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-gray-200';
   const input = darkMode
@@ -228,9 +165,34 @@ export default function PedidosSucursal() {
           : 'bg-gray-50 border-gray-300 text-gray-500 hover:bg-gray-100'
     }`;
   const esSucursal = perfil?.roles?.nombre === 'sucursal';
-  const esVistaAdmin = ['administrador', 'superadmin'].includes(perfil?.roles?.nombre);
+  const horarioPedidosAbierto = puedeCrearPedidoHastaLas16(ahora);
+  const esVistaAdmin = ['administrador', 'superadmin', 'superadministrador'].includes(perfil?.roles?.nombre);
   const esAdmin = perfil?.roles?.nombre === 'administrador';
-  // El reporte de entrega es del administrador: el superadministrador no lo ve.
+
+  const cargarDisponibilidadEmergencia = useCallback(async () => {
+    try {
+      setCargandoDisponibilidadEmergencia(true);
+      setErrorDisponibilidadEmergencia('');
+      setDisponibilidadEmergencia(await pedidosRepository.obtenerDisponibilidadPedidosPlanta());
+    } catch (err) {
+      setErrorDisponibilidadEmergencia(err.message || 'No se pudo consultar la disponibilidad de planta.');
+    } finally {
+      setCargandoDisponibilidadEmergencia(false);
+    }
+  }, []);
+
+  const unidadesEmergenciaSolicitada = Number(formEmergencia.unidades) || 0;
+  const unidadesDisponiblesEmergencia = Number(disponibilidadEmergencia?.unidades_disponibles) || 0;
+  const excedeDisponibleEmergencia = unidadesEmergenciaSolicitada > unidadesDisponiblesEmergencia;
+
+  useEffect(() => {
+    if (!mostrarEmergencia) return undefined;
+    cargarDisponibilidadEmergencia();
+    const intervalo = window.setInterval(cargarDisponibilidadEmergencia, 30000);
+    return () => window.clearInterval(intervalo);
+  }, [mostrarEmergencia, cargarDisponibilidadEmergencia]);
+  // La sucursal y su dueño conservan el reporte; el administrador lo recibe al reenviarlo.
+  // El superadministrador no puede consultarlo.
   const esAdminReporte = perfil?.roles?.nombre === 'administrador';
 
   const cargar = useCallback(async ({ silencioso = false } = {}) => {
@@ -326,7 +288,7 @@ export default function PedidosSucursal() {
   }, [mensaje]);
 
   const activos = useMemo(
-    () => pedidos.filter((p) => !p.archivado && !ESTADOS_FINALIZADOS.includes(p.estado)),
+    () => pedidos.filter((p) => !ESTADOS_FINALIZADOS.includes(p.estado)),
     [pedidos]
   );
   const activosFiltrados = useMemo(() => {
@@ -348,10 +310,13 @@ export default function PedidosSucursal() {
   );
   const etiquetaFiltroActivo = FILTROS_ACTIVOS.find((item) => item.id === filtroActivos)?.label || 'Todos';
   const historicos = useMemo(
-    () => pedidos.filter((p) => ESTADOS_FINALIZADOS.includes(p.estado) && !p.archivado),
-    [pedidos]
+    () => pedidos.filter((p) => ESTADOS_FINALIZADOS.includes(p.estado) && !archivoPersonal.ids.has(String(p.id))),
+    [archivoPersonal.ids, pedidos]
   );
-  const archivados = useMemo(() => pedidos.filter((p) => Boolean(p.archivado)), [pedidos]);
+  const archivadosPersonales = useMemo(
+    () => pedidos.filter((p) => ESTADOS_FINALIZADOS.includes(p.estado) && archivoPersonal.ids.has(String(p.id))),
+    [archivoPersonal.ids, pedidos]
+  );
 
   const filtrarPorFecha = useCallback((lista) => {
     if (!fechaDesde && !fechaHasta) return lista;
@@ -393,69 +358,54 @@ export default function PedidosSucursal() {
     () => filtrarPorBusqueda(filtrarPorFecha(historicos)),
     [filtrarPorBusqueda, filtrarPorFecha, historicos]
   );
-  const archivadosFiltrados = useMemo(
-    () => filtrarPorBusqueda(filtrarPorFecha(archivados)),
-    [filtrarPorBusqueda, filtrarPorFecha, archivados]
+  const archivadosPersonalesFiltrados = useMemo(
+    () => filtrarPorBusqueda(filtrarPorFecha(archivadosPersonales)),
+    [filtrarPorBusqueda, filtrarPorFecha, archivadosPersonales]
   );
-  const listaHistorial = verArchivados ? archivadosFiltrados : historicosFiltrados;
-  const esReportePendiente = useCallback((pedido) => {
-    const recepcion = pedido.pedido_recepciones?.[0];
-    return pedido.estado === 'ENTREGADO'
-      && Boolean(recepcion?.recibido_en)
-      && !pedido.reporte_entrega
-      && puedeEnviarObservacionesEntrega(recepcion.recibido_en, ahora);
-  }, [ahora]);
-
-  const resumen = useMemo(() => ({
-    pendientes: pedidos.filter((p) => p.estado === 'PENDIENTE').length,
-    porRecibir: pedidos.filter((p) => ['APROBADO', 'EN_PREPARACION', 'LISTO'].includes(p.estado)).length,
-    enCamino: pedidos.filter((p) => p.estado === 'RECOGIDO').length,
-    entregados: pedidos.filter((p) => p.estado === 'ENTREGADO').length,
-    rechazados: pedidos.filter((p) => ['CANCELADO', 'RECHAZADO'].includes(p.estado)).length,
-    reportesPendientes: pedidos.filter(esReportePendiente).length,
-  }), [pedidos, esReportePendiente]);
-
-  const resumenSemana = useMemo(() => {
-    const { desde, hasta } = rangoSemanaBolivia(new Date(ahora));
-    const deLaSemana = pedidos.filter((p) => p.fecha >= desde && p.fecha <= hasta);
-    const pedidas = deLaSemana.reduce((total, p) => total + (Number(p.unidades) || 0), 0);
-    const recibidas = deLaSemana.reduce(
-      (total, p) => total + (Number(p.pedido_recepciones?.[0]?.unidades_recibidas) || 0),
-      0
-    );
-    const faltantes = deLaSemana.reduce((total, p) => {
-      const recepcion = p.pedido_recepciones?.[0];
-      if (!recepcion) return total;
-      return total + Math.max(0, (Number(p.unidades) || 0) - (Number(recepcion.unidades_recibidas) || 0));
-    }, 0);
-    const conFaltantes = deLaSemana.filter((p) => {
-      const recepcion = p.pedido_recepciones?.[0];
-      return recepcion && Number(recepcion.unidades_recibidas) < Number(p.unidades);
-    }).length;
-    const porcentajeRecibido = pedidas > 0 ? Math.min(100, Math.round((recibidas / pedidas) * 100)) : 0;
-
-    return {
-      desde,
-      hasta,
-      rango: `${formatearFechaCorta(desde)} – ${formatearFechaCorta(hasta)}`,
-      total: deLaSemana.length,
-      pedidas,
-      recibidas,
-      faltantes,
-      conFaltantes,
-      porcentajeRecibido,
-    };
-  }, [pedidos, ahora]);
+  const listaHistorial = verArchivadosPersonales
+    ? archivadosPersonalesFiltrados
+    : historicosFiltrados;
+  const resumenCalculado = useMemo(
+    () => calcularResumenPedidosSucursal(pedidos, ahora),
+    [pedidos, ahora]
+  );
+  const { resumen, resumenSemana, pedidoSeguimiento, pedidoReportePendiente } = resumenCalculado;
 
   const abrirReportesPendientes = () => {
-    const pendiente = pedidos.find(esReportePendiente);
+    const pendiente = pedidoReportePendiente;
     if (!pendiente) return;
     setVista('historial');
-    setVerArchivados(Boolean(pendiente.archivado));
+    setVerArchivadosPersonales(archivoPersonal.ids.has(String(pendiente.id)));
     setFechaDesde('');
     setFechaHasta('');
     setExpandidoHistorial(pendiente.id);
   };
+
+  const vistaSolicitada = searchParams.get('vista');
+  useEffect(() => {
+    if (!VISTAS_DESDE_PANEL.has(vistaSolicitada)) return;
+    setVista(vistaSolicitada);
+    const parametrosRestantes = new URLSearchParams(searchParams);
+    parametrosRestantes.delete('vista');
+    setSearchParams(parametrosRestantes, { replace: true });
+  }, [searchParams, setSearchParams, vistaSolicitada]);
+
+  const emergenciaSolicitada = searchParams.get('emergencia');
+  useEffect(() => {
+    if (emergenciaSolicitada !== '1') return;
+    setVista('pedidos');
+    if (puedeCrearPedidoHastaLas16()) {
+      setMostrarEmergencia(true);
+    } else {
+      setMensaje({
+        tipo: 'error',
+        texto: 'Los pedidos de emergencia también deben registrarse antes de las 16:00, hora de Bolivia.',
+      });
+    }
+    const parametrosRestantes = new URLSearchParams(searchParams);
+    parametrosRestantes.delete('emergencia');
+    setSearchParams(parametrosRestantes, { replace: true });
+  }, [emergenciaSolicitada, searchParams, setSearchParams]);
 
   // Cuando llegas desde un aviso (?pedido=12), abrimos el pedido
   // exacto: la pestana que corresponde, lo expandimos si esta en el
@@ -471,7 +421,7 @@ export default function PedidosSucursal() {
     const enHistorial = ESTADOS_FINALIZADOS.includes(objetivo.estado);
     if (enHistorial) {
       setVista('historial');
-      setVerArchivados(Boolean(objetivo.archivado));
+      setVerArchivadosPersonales(archivoPersonal.ids.has(String(objetivo.id)));
       setFechaDesde('');
       setFechaHasta('');
       setExpandidoHistorial(objetivo.id);
@@ -487,25 +437,7 @@ export default function PedidosSucursal() {
 
     setSearchParams({}, { replace: true });
     return () => clearTimeout(t);
-  }, [pedidoObjetivo, pedidos, setSearchParams]);
-
-  // El bloque de seguimiento solo tiene sentido para un pedido que
-  // todavía esta en curso. Antes se caia al ultimo pedido de todos
-  // y, si ya estaba entregado, mostraba "El pedido ya llego a la
-  // sucursal" sin que nadie lo hubiera pedido.
-  const pedidoSeguimiento = useMemo(() => {
-    if (!pedidos.length) return null;
-    const ordenar = (a, b) => (
-      new Date(b.actualizado_en || b.creado_en || 0) - new Date(a.actualizado_en || a.creado_en || 0)
-    );
-    const enCamino = pedidos.filter((p) => !p.archivado && p.estado === 'RECOGIDO');
-    if (enCamino.length) return [...enCamino].sort(ordenar)[0];
-    const activosPedidos = pedidos.filter(
-      (p) => !p.archivado && !ESTADOS_FINALIZADOS.includes(p.estado)
-    );
-    if (!activosPedidos.length) return null;
-    return [...activosPedidos].sort(ordenar)[0] || null;
-  }, [pedidos]);
+  }, [pedidoObjetivo, pedidos, setSearchParams, archivoPersonal.ids]);
 
   const unidadesRecibidas = Number(formRecepcion.unidades_recibidas) || 0;
   const hayFaltantesEnRecepcion = Boolean(recibiendo) && unidadesRecibidas < recibiendo.unidades;
@@ -551,32 +483,16 @@ export default function PedidosSucursal() {
     }
   };
 
-  const handleCancelar = async (pedidoId, motivo) => {
-    const motivoLimpio = String(motivo || '').trim();
-    if (motivoLimpio.length < 5) {
-      setMensaje({ tipo: 'error', texto: 'Escribe el motivo de la cancelación (mínimo 5 caracteres).' });
-      return;
-    }
-    try {
-      setEnviandoRechazo(true);
-      const { error } = await supabase.rpc('cancelar_pedido', {
-        p_pedido_id: pedidoId,
-        p_motivo: motivoLimpio,
-      });
-      if (error) throw error;
-      setMensaje({ tipo: 'exito', texto: `Pedido #${pedidoId} cancelado.` });
-      setPedidoAConfirmar(null);
-      setMotivoRechazo('');
-      await cargar({ silencioso: true });
-    } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo cancelar' });
-    } finally {
-      setEnviandoRechazo(false);
-    }
-  };
-
   const handlePedidoEmergencia = async (e) => {
     e.preventDefault();
+    if (!puedeCrearPedidoHastaLas16()) {
+      setMostrarEmergencia(false);
+      setMensaje({
+        tipo: 'error',
+        texto: 'Los pedidos de emergencia también deben registrarse antes de las 16:00, hora de Bolivia.',
+      });
+      return;
+    }
     if (!perfil?.sucursal_id) {
       setMensaje({ tipo: 'error', texto: 'No se pudo identificar tu sucursal.' });
       return;
@@ -584,6 +500,13 @@ export default function PedidosSucursal() {
     const unidades = Number(formEmergencia.unidades);
     if (!Number.isInteger(unidades) || unidades <= 0) {
       setMensaje({ tipo: 'error', texto: 'Ingresa una cantidad válida de unidades.' });
+      return;
+    }
+    if (unidades > unidadesDisponiblesEmergencia) {
+      setMensaje({
+        tipo: 'error',
+        texto: `Solo hay ${unidadesDisponiblesEmergencia} unidades disponibles en planta.`,
+      });
       return;
     }
     try {
@@ -598,6 +521,7 @@ export default function PedidosSucursal() {
       setMostrarEmergencia(false);
       setFormEmergencia({ unidades: '', observaciones: '' });
       await cargar({ silencioso: true });
+      await cargarDisponibilidadEmergencia();
     } catch (err) {
       setMensaje({ tipo: 'error', texto: err.message || 'No se pudo crear el pedido de emergencia' });
     } finally {
@@ -605,90 +529,43 @@ export default function PedidosSucursal() {
     }
   };
 
-  // Rechazar un pedido: se pide el motivo, porque la sucursal puede
-  // rechazar por motivos que el administrador necesita ver.
-  const abrirRechazo = (p) => {
-    setRechazando(p);
-    setMotivoRechazo('');
-  };
+  const cancelarEmergencia = async (pedido) => {
+    if (pedido.estado !== 'PENDIENTE' || pedido.emergencia !== true) return;
+    if (!window.confirm(`¿Cancelar el pedido de emergencia #${pedido.id}?`)) return;
 
-  const handleRechazar = async (e) => {
-    e.preventDefault();
-    if (!rechazando) return;
-
-    const motivo = motivoRechazo.trim();
-    if (motivo.length < 5) {
-      setMensaje({ tipo: 'error', texto: 'Escribe el motivo del rechazo (mínimo 5 caracteres).' });
-      return;
-    }
-
-    setEnviandoRechazo(true);
+    setCancelandoEmergencia(pedido.id);
     try {
-      // Subir fotos si hay
-      let rutasFotos = [];
-      if (fotosRechazo.length > 0) {
-        rutasFotos = await evidenciasRepository.subirFotosExtra(fotosRechazo, `pedido-${rechazando.id}/rechazo`);
-      }
-      await pedidosRepository.rechazar(rechazando.id, motivo);
-      // Si hay fotos, guardarlas en el motivo o en una tabla aparte
-      // Por ahora, el motivo incluye la referencia a las fotos
-      if (rutasFotos.length > 0) {
-        // Actualizar el pedido con las fotos de rechazo
-        await supabase
-          .from('pedidos')
-          .update({ motivo_rechazo: motivo + `\n[Fotos: ${rutasFotos.join(', ')}]` })
-          .eq('id', rechazando.id);
-      }
-      setMensaje({ tipo: 'exito', texto: `Pedido #${rechazando.id} rechazado. El administrador fue avisado.` });
-      setRechazando(null);
-      setMotivoRechazo('');
-      setFotosRechazo([]);
+      await pedidosRepository.cancelarEmergenciaSucursal(pedido.id);
+      setMensaje({ tipo: 'exito', texto: `Pedido de emergencia #${pedido.id} cancelado.` });
       await cargar({ silencioso: true });
     } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo rechazar el pedido' });
+      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo cancelar el pedido de emergencia' });
     } finally {
-      setEnviandoRechazo(false);
+      setCancelandoEmergencia(null);
     }
   };
 
-  // Archivar no borra: el pedido sale del historial y queda en la
-  // pestana de archivados, donde recien se puede eliminar.
-  const handleArchivar = async (pedido, archivado) => {
+  const handleArchivoPersonal = async (pedido, archivar) => {
     try {
       setProcesandoArchivo(pedido.id);
-      await pedidosRepository.archivar(pedido.id, archivado);
+      if (archivar) await archivoPersonal.archivar(pedido.id);
+      else await archivoPersonal.restaurar(pedido.id);
       setMensaje({
         tipo: 'exito',
-        texto: archivado
-          ? `Pedido #${pedido.id} archivado.`
-          : `Pedido #${pedido.id} restaurado al historial.`,
+        texto: archivar
+          ? `El pedido #${pedido.id} se ocultó solo para tu cuenta.`
+          : `El pedido #${pedido.id} volvió a tu historial.`,
       });
-      if (archivado && expandidoHistorial === pedido.id) setExpandidoHistorial(null);
-      await cargar({ silencioso: true });
+      if (archivar && expandidoHistorial === pedido.id) setExpandidoHistorial(null);
+      setSeleccionados((actuales) => actuales.filter((id) => id !== pedido.id));
     } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo archivar el pedido' });
+      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo actualizar tu archivo personal.' });
     } finally {
       setProcesandoArchivo(null);
     }
   };
 
-  const handleEliminarArchivado = async () => {
-    if (!porEliminar) return;
-    try {
-      setEliminando(true);
-      await pedidosRepository.eliminarArchivado(porEliminar.id);
-      setMensaje({ tipo: 'exito', texto: `Pedido #${porEliminar.id} eliminado definitivamente.` });
-      setPorEliminar(null);
-      await cargar({ silencioso: true });
-    } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo eliminar el pedido' });
-    } finally {
-      setEliminando(false);
-    }
-  };
-
-  // Descarga el historial (o los archivados) como CSV, respetando los
-  // filtros activos. Se arma a mano para no depender de librerias.
+  // Descarga el historial o la papelera personal, respetando los filtros activos.
   const exportarHistorialCSV = () => {
     if (!listaHistorial.length) {
       setMensaje({ tipo: 'aviso', texto: 'No hay pedidos para exportar con los filtros actuales.' });
@@ -700,7 +577,7 @@ export default function PedidosSucursal() {
 
     const encabezados = [
       'Pedido', 'Estado', 'Unidades pedidas', 'Unidades recibidas', 'Faltantes',
-      'Recibido por', 'Fecha recibo', 'Sucursal', 'Archivado', 'Creado', 'Observaciones de recepción',
+      'Recibido por', 'Fecha recibo', 'Sucursal', 'Creado', 'Observaciones de recepción',
     ];
 
     const filas = listaHistorial.map((p) => {
@@ -717,7 +594,6 @@ export default function PedidosSucursal() {
         recepcion?.recibido_por_nombre || '',
         fecha(recepcion?.recibido_en),
         p.sucursales?.nombre || '',
-        p.archivado ? 'Sí' : 'No',
         fecha(p.creado_en),
         recepcion?.observaciones || '',
       ];
@@ -732,15 +608,14 @@ export default function PedidosSucursal() {
     const enlace = document.createElement('a');
     const hoy = new Date().toISOString().slice(0, 10);
     enlace.href = url;
-    enlace.download = `pedidos-${verArchivados ? 'archivados' : 'historial'}-${hoy}.csv`;
+    enlace.download = `pedidos-${verArchivadosPersonales ? 'papelera-personal' : 'historial'}-${hoy}.csv`;
     document.body.appendChild(enlace);
     enlace.click();
     document.body.removeChild(enlace);
     URL.revokeObjectURL(url);
   };
 
-  // Seleccion multiple en el historial y en archivados. Solo aplica a
-  // archivar, restaurar y eliminar; cancelar o rechazar siguen de a uno.
+  // La selección múltiple solo modifica la papelera personal.
   const alternarSeleccion = (id) => {
     setSeleccionados((actuales) =>
       actuales.includes(id) ? actuales.filter((x) => x !== id) : [...actuales, id]
@@ -759,12 +634,14 @@ export default function PedidosSucursal() {
     if (!seleccionados.length) return;
     setProcesandoMasivo(true);
     try {
-      await Promise.all(seleccionados.map((id) => pedidosRepository.archivar(id, archivar)));
+      await Promise.all(seleccionados.map((id) => (
+        archivar ? archivoPersonal.archivar(id) : archivoPersonal.restaurar(id)
+      )));
       setMensaje({
         tipo: 'exito',
         texto: archivar
-          ? `${seleccionados.length} pedido(s) archivado(s).`
-          : `${seleccionados.length} pedido(s) restaurado(s).`,
+          ? `${seleccionados.length} pedido(s) enviado(s) a tu papelera personal.`
+          : `${seleccionados.length} pedido(s) restaurado(s) en tu historial.`,
       });
       setSeleccionados([]);
       if (expandidoHistorial && seleccionados.includes(expandidoHistorial)) {
@@ -778,26 +655,6 @@ export default function PedidosSucursal() {
       await cargar({ silencioso: true });
     } finally {
       setProcesandoMasivo(false);
-    }
-  };
-
-  const handleEliminarMasivo = async () => {
-    if (!seleccionados.length) return;
-    setProcesandoMasivo(true);
-    try {
-      await Promise.all(seleccionados.map((id) => pedidosRepository.eliminarArchivado(id)));
-      setMensaje({ tipo: 'exito', texto: `${seleccionados.length} pedido(s) eliminado(s).` });
-      setSeleccionados([]);
-      if (expandidoHistorial && seleccionados.includes(expandidoHistorial)) {
-        setExpandidoHistorial(null);
-      }
-      await cargar({ silencioso: true });
-    } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.message || 'No se pudieron eliminar los pedidos' });
-      await cargar({ silencioso: true });
-    } finally {
-      setProcesandoMasivo(false);
-      setConfirmarEliminarMasivo(false);
     }
   };
 
@@ -869,8 +726,15 @@ export default function PedidosSucursal() {
           ? `Recepción registrada con faltantes: pediste ${recibiendo.unidades} y recibiste ${unidades}`
           : 'Recepción registrada con foto y firma. El pedido quedó entregado.',
       });
+      const pedidoRecibidoId = recibiendo.id;
       setRecibiendo(null);
       await cargar({ silencioso: true });
+      setVista('historial');
+      setVerArchivadosPersonales(false);
+      setFechaDesde('');
+      setFechaHasta('');
+      setBusquedaHistorial('');
+      setExpandidoHistorial(pedidoRecibidoId);
     } catch (err) {
       setMensaje({ tipo: 'error', texto: err.message || 'No se pudo registrar la recepción' });
     } finally {
@@ -880,18 +744,33 @@ export default function PedidosSucursal() {
 
   const handleEnviarObservacionesEntrega = async (pedido) => {
     const texto = observacionesEntrega[pedido.id]?.trim() || '';
+    const modo = modoEntrega[pedido.id] || '';
     const estado = estadoEntrega[pedido.id] || '';
     const fotos = fotosEntrega[pedido.id] || [];
 
-    if (!estado && !texto && fotos.length === 0) {
+    if (!modo) {
       setErrorReporte((actuales) => ({
         ...actuales,
-        [pedido.id]: 'Marca el estado del pollo, escribe una observación o adjunta una foto.',
+        [pedido.id]: 'Indica si todo llegó bien o reporta un problema.',
       }));
       setMensaje({
         tipo: 'error',
-        texto: 'Marca el estado del pollo, escribe una observación o adjunta una foto.',
+        texto: 'Indica si todo llegó bien o reporta un problema.',
       });
+      return false;
+    }
+    if (modo === 'PROBLEMA' && !estado) {
+      setErrorReporte((actuales) => ({
+        ...actuales,
+        [pedido.id]: 'Selecciona qué problema encontraste.',
+      }));
+      return false;
+    }
+    if (modo === 'PROBLEMA' && !texto) {
+      setErrorReporte((actuales) => ({
+        ...actuales,
+        [pedido.id]: 'Describe el problema antes de enviar el reporte.',
+      }));
       return false;
     }
 
@@ -900,10 +779,11 @@ export default function PedidosSucursal() {
       setErrorReporte((actuales) => ({ ...actuales, [pedido.id]: '' }));
       await pedidosRepository.enviarObservacionesEntrega(pedido.id, {
         observaciones: texto,
-        estadoProducto: estado || null,
+        estadoProducto: modo === 'CONFORME' ? 'CONFORME' : estado,
         fotos,
       });
       setObservacionesEntrega((actuales) => ({ ...actuales, [pedido.id]: '' }));
+      setModoEntrega((actuales) => ({ ...actuales, [pedido.id]: '' }));
       setEstadoEntrega((actuales) => ({ ...actuales, [pedido.id]: '' }));
       setFotosEntrega((actuales) => ({ ...actuales, [pedido.id]: [] }));
       setMensaje({ tipo: 'exito', texto: `Reporte de entrega del pedido #${pedido.id} enviado.` });
@@ -920,6 +800,23 @@ export default function PedidosSucursal() {
     } finally {
       setEnviandoObservacionPedido(null);
     }
+  };
+
+  const abrirEdicionReporte = (pedido, reporte) => {
+    const estado = reporte.estado_producto || '';
+    const conforme = estado === 'CONFORME';
+    setModoEntrega((actuales) => ({ ...actuales, [pedido.id]: conforme ? 'CONFORME' : 'PROBLEMA' }));
+    setEstadoEntrega((actuales) => ({ ...actuales, [pedido.id]: conforme ? '' : estado }));
+    setObservacionesEntrega((actuales) => ({
+      ...actuales,
+      [pedido.id]: reporte.observaciones_entrega || '',
+    }));
+    setFotosEntrega((actuales) => ({
+      ...actuales,
+      [pedido.id]: reporte.fotos_observaciones || [],
+    }));
+    setErrorReporte((actuales) => ({ ...actuales, [pedido.id]: '' }));
+    setReporteAbierto(pedido);
   };
 
   const aprobarPedido = async (pedido) => {
@@ -945,8 +842,11 @@ export default function PedidosSucursal() {
     try {
       const url = await evidenciasRepository.url(ruta);
       if (url) setViendoEvidencia({ tipo, url });
-    } catch {
-      setMensaje({ tipo: 'error', texto: 'No se pudo abrir la evidencia' });
+    } catch (error) {
+      setMensaje({
+        tipo: 'error',
+        texto: `No se pudo abrir la evidencia: ${error.message || 'el archivo no existe o no tienes permiso para verlo.'}`,
+      });
     }
   };
 
@@ -957,8 +857,8 @@ export default function PedidosSucursal() {
 
     return (
       <div className={`mt-3 rounded-xl border p-3 ${darkMode ? 'border-purple-900/60 bg-purple-950/20' : 'border-purple-200 bg-purple-50'}`}>
-        <p className={`text-xs font-bold ${strong}`}>Reporte de entrega (opcional)</p>
-        {reporte?.observaciones_entrega || reporte?.estado_producto ? (
+        <p className={`text-xs font-bold ${strong}`}>Respuesta de recepción para el dueño</p>
+        {reporte ? (
           <>
             {reporte.estado_producto && (
               <p className={`mt-2 text-sm ${normal}`}>
@@ -985,28 +885,53 @@ export default function PedidosSucursal() {
               </div>
             )}
             <p className={`mt-1 text-[10px] ${muted}`}>
-              Enviado {reporte.observaciones_entrega_en
+              Enviado al dueño {reporte.observaciones_entrega_en
                 ? `el ${new Date(reporte.observaciones_entrega_en).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })}`
                 : ''}
             </p>
+            {esSucursal && !reporte.enviado_admin_en && puedeEnviarObservacionesEntrega(recepcion.recibido_en, ahora) && (
+              <div className="mt-2">
+                <p className={`text-[10px] ${muted}`}>
+                  Puedes corregir esta respuesta durante las primeras {HORAS_REPORTE_ENTREGA} horas desde la recepción.
+                  Quedan {horasRestantesReporte(recepcion.recibido_en, ahora)} h.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => abrirEdicionReporte(pedido, reporte)}
+                  className="mt-1 flex items-center gap-1.5 rounded-lg border border-purple-500/30 px-2.5 py-1.5 text-[11px] font-bold text-purple-500 transition hover:bg-purple-500/10"
+                >
+                  <FileCheck2 size={12} /> Modificar respuesta
+                </button>
+              </div>
+            )}
+            <p className={`mt-1 text-[10px] ${muted}`}>
+              {reporte.enviado_admin_en
+                ? `El dueño lo envió al administrador el ${new Date(reporte.enviado_admin_en).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })}.`
+                : 'El dueño todavía debe revisarlo y enviarlo al administrador.'}
+            </p>
+            {esSucursal && !reporte.enviado_admin_en && !puedeEnviarObservacionesEntrega(recepcion.recibido_en, ahora) && (
+              <p className={`mt-1 text-[10px] ${muted}`}>
+                Venció el plazo de {HORAS_REPORTE_ENTREGA} horas. La respuesta queda disponible para consulta, pero ya no se puede modificar.
+              </p>
+            )}
           </>
         ) : esSucursal && puedeEnviarObservacionesEntrega(recepcion.recibido_en, ahora) ? (
           <>
             <p className={`mt-1 text-[11px] ${muted}`}>
-              ¿En qué estado te entregaron el pollo? Podés marcarlo, escribir una observación y adjuntar fotos.
-              Te quedan {horasRestantesReporte(recepcion.recibido_en, ahora)} h para enviarlo (7 días desde la recepción).
+              Indica si todo llegó bien o reporta un problema dentro de las {HORAS_REPORTE_ENTREGA} horas desde la recepción.
+              Te quedan {horasRestantesReporte(recepcion.recibido_en, ahora)} h.
             </p>
             <button
               type="button"
               onClick={() => setReporteAbierto(pedido)}
               className="mt-2 flex items-center gap-1.5 rounded-lg bg-purple-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-purple-700"
             >
-              <FileCheck2 size={14} /> Reportar entrega
+              <FileCheck2 size={14} /> Responder al dueño
             </button>
           </>
         ) : esSucursal ? (
           <p className={`mt-1 text-[11px] ${muted}`}>
-            El plazo para enviar el reporte venció: era 7 días después de recibir el pedido.
+            El plazo para responder venció: eran {HORAS_REPORTE_ENTREGA} horas desde la recepción.
           </p>
         ) : (
           <p className={`mt-1 text-[11px] ${muted}`}>La sucursal aún no envió observaciones.</p>
@@ -1153,6 +1078,34 @@ export default function PedidosSucursal() {
               <p className={`mt-2 text-xs italic ${muted}`}>“{p.observaciones}”</p>
             )}
 
+            {['EN_PREPARACION', 'RECOGIDO'].includes(p.estado) && (() => {
+              const estimacion = obtenerEstimacionPedido(p, ahora);
+              const preparacion = p.estado === 'EN_PREPARACION';
+              return (
+                <div className={`mt-3 rounded-xl border px-3 py-2.5 ${
+                  preparacion
+                    ? `border-blue-500/25 bg-blue-500/10 ${darkMode ? 'text-blue-300' : 'text-blue-800'}`
+                    : `border-cyan-500/25 bg-cyan-500/10 ${darkMode ? 'text-cyan-300' : 'text-cyan-800'}`
+                }`}>
+                  <p className="flex items-center gap-2 text-sm font-bold">
+                    {preparacion ? <PackageCheck size={15} /> : <Truck size={15} />}
+                    {estimacion
+                      ? estimacion.vencida
+                        ? `Se cumplió la hora estimada (${estimacion.hora})`
+                        : `${preparacion ? 'Planta estima que estará listo' : 'Llega aproximadamente'} en ${estimacion.minutosRestantes} min · ${estimacion.hora}`
+                      : preparacion
+                        ? 'Planta aún no informó el tiempo estimado.'
+                        : 'Aún no se registró la hora estimada de llegada.'}
+                  </p>
+                  {estimacion?.vencida && (
+                    <p className="mt-1 text-xs">
+                      {preparacion ? 'Planta puede actualizar la estimación o marcar el pedido listo.' : 'Puede haber demora.'}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
+
             {recepcion && (
               <div className={`mt-3 p-3 rounded-xl border ${darkMode ? 'bg-slate-950/60 border-slate-800' : 'bg-gray-50 border-gray-200'}`}>
                 <p className={`text-[10px] font-bold uppercase tracking-wider ${muted}`}>Recibido</p>
@@ -1206,34 +1159,12 @@ export default function PedidosSucursal() {
             )}
 
             {falta && esSucursal && (
-              <>
-                <button
-                  onClick={() => abrirRecepcion(p)}
-                  className="mt-3 w-full flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2.5 rounded-xl text-sm font-bold transition shadow-lg shadow-emerald-500/20"
-                >
-                  <PackageCheck size={16} /> Recibir pedido
-                </button>
-
-                {recibiendo?.id === p.id && (
-                  <FormularioRecepcion
-                    pedido={p}
-                    form={formRecepcion}
-                    onForm={setFormRecepcion}
-                    onFoto={setFoto}
-                    onFirma={setFirma}
-                    fotosExtra={fotosExtra}
-                    onFotosExtra={setFotosExtra}
-                    onSubmit={handleRecepcion}
-                    onCancel={() => setRecibiendo(null)}
-                    onError={(texto) => setMensaje({ tipo: 'error', texto })}
-                    enviando={enviando}
-                    hayFaltantes={hayFaltantesEnRecepcion}
-                    excede={excedeEnRecepcion}
-                    faltaObservacion={faltaObservacionFaltante}
-                    theme={{ input, label, muted, strong, bordeInput, hoja: card }}
-                  />
-                )}
-              </>
+              <button
+                onClick={() => abrirRecepcion(p)}
+                className="mt-3 w-full flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2.5 rounded-xl text-sm font-bold transition shadow-lg shadow-emerald-500/20"
+              >
+                <PackageCheck size={16} /> Recibir pedido
+              </button>
             )}
 
             {renderReporteEntrega(p, recepcion, reporte)}
@@ -1249,20 +1180,17 @@ export default function PedidosSucursal() {
               </button>
             )}
 
-            {p.estado === 'PENDIENTE' && esSucursal && (
-              <div className="mt-3 flex gap-2">
+            {p.estado === 'PENDIENTE' && p.emergencia === true && esSucursal && (
+              <div className="mt-3">
                 <button
-                  onClick={() => { setMotivoRechazo(''); setPedidoAConfirmar(p); }}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-red-500/30 px-3 py-2 text-xs font-bold text-red-400 transition hover:bg-red-500/10 disabled:opacity-50"
+                  onClick={() => cancelarEmergencia(p)}
+                  disabled={cancelandoEmergencia === p.id}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-red-500/30 px-3 py-2 text-xs font-semibold text-red-500 transition hover:bg-red-500/10 disabled:opacity-60"
                 >
-                  <Ban size={13} />
-                  Cancelar pedido
-                </button>
-                <button
-                  onClick={() => abrirRechazo(p)}
-                  className={`flex flex-1 items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition ${darkMode ? 'border-slate-800 text-slate-400 hover:border-slate-700' : 'border-gray-200 text-gray-500 hover:bg-gray-100'}`}
-                >
-                  <XCircle size={13} /> Rechazar pedido
+                  {cancelandoEmergencia === p.id
+                    ? <Loader2 size={13} className="animate-spin" />
+                    : <Ban size={13} />}
+                  Cancelar pedido de emergencia
                 </button>
               </div>
             )}
@@ -1284,7 +1212,7 @@ export default function PedidosSucursal() {
   // El historial se muestra en su propia pestana: los pedidos que ya
   // terminaron, con la fecha de entrega y el reporte que mando la
   // sucursal.
-  const renderHistorial = (item, archivado = false) => {
+  const renderHistorial = (item, ocultoPersonal = false) => {
     const estadoInfo = ESTADOS[item.estado] || ESTADOS.PENDIENTE;
     const IconoHistorial = estadoInfo.icon;
     const recepcionHistorial = item.pedido_recepciones?.[0];
@@ -1320,11 +1248,6 @@ export default function PedidosSucursal() {
                 <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${estadoInfo.badge}`}>
                   {estadoInfo.label}
                 </span>
-                {archivado && (
-                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${darkMode ? 'border-slate-700 text-slate-400' : 'border-gray-300 text-gray-500'}`}>
-                    Archivado
-                  </span>
-                )}
               </div>
               <p className={`mt-1 text-xs ${muted}`}>
                 {item.unidades} unidades · pedido el {new Date(item.creado_en).toLocaleDateString('es-BO')}
@@ -1348,9 +1271,9 @@ export default function PedidosSucursal() {
               <p className={`text-xs italic ${muted}`}>“{item.observaciones}”</p>
             )}
 
-            {reporteHistorial?.observaciones_entrega || reporteHistorial?.estado_producto ? (
+            {reporteHistorial ? (
               <div className={`rounded-xl border p-3 ${darkMode ? 'border-purple-900/60 bg-purple-950/20' : 'border-purple-200 bg-purple-50'}`}>
-                <p className={`text-[10px] font-bold uppercase tracking-wider ${muted}`}>Reporte de entrega</p>
+                <p className={`text-[10px] font-bold uppercase tracking-wider ${muted}`}>Observación enviada al dueño</p>
                 {reporteHistorial.estado_producto && (
                   <p className={`mt-1 text-xs ${normal}`}>
                     Estado del pollo:{' '}
@@ -1376,6 +1299,16 @@ export default function PedidosSucursal() {
                     ))}
                   </div>
                 )}
+                <p className={`mt-2 text-[10px] ${muted}`}>
+                  Enviado al dueño {reporteHistorial.observaciones_entrega_en
+                    ? `el ${new Date(reporteHistorial.observaciones_entrega_en).toLocaleString('es-BO', { timeZone: 'America/La_Paz' })}`
+                    : ''}
+                </p>
+                <p className={`text-[10px] ${muted}`}>
+                  {reporteHistorial.enviado_admin_en
+                    ? 'El dueño ya envió el informe al administrador.'
+                    : 'Pendiente de revisión y envío por el dueño.'}
+                </p>
               </div>
             ) : esSucursal ? null : (
               <p className={`text-[11px] ${muted}`}>La sucursal no envió reporte de entrega.</p>
@@ -1464,32 +1397,23 @@ export default function PedidosSucursal() {
             )}
 
             <div className="flex flex-wrap gap-2 pt-1">
-              {archivado ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => handleArchivar(item, false)}
-                    disabled={enProceso}
-                    className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition disabled:opacity-60 ${input}`}
-                  >
-                    <ArchiveRestore size={14} /> Restaurar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPorEliminar(item)}
-                    className="flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-bold text-rose-500 transition hover:bg-rose-500/20"
-                  >
-                    <Trash2 size={14} /> Eliminar
-                  </button>
-                </>
-              ) : (
+              {ocultoPersonal ? (
                 <button
                   type="button"
-                  onClick={() => handleArchivar(item, true)}
+                  onClick={() => handleArchivoPersonal(item, false)}
                   disabled={enProceso}
                   className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition disabled:opacity-60 ${input}`}
                 >
-                  <Archive size={14} /> {enProceso ? 'Archivando...' : 'Archivar'}
+                  <ArchiveRestore size={14} /> Restaurar de mi papelera
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleArchivoPersonal(item, true)}
+                  disabled={enProceso}
+                  className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition disabled:opacity-60 ${input}`}
+                >
+                  <Archive size={14} /> {enProceso ? 'Guardando...' : 'Mover a mi papelera'}
                 </button>
               )}
             </div>
@@ -1506,10 +1430,11 @@ export default function PedidosSucursal() {
           <div className="flex items-center gap-3">
             <button
               onClick={() => navigate('/panel')}
-              className={`p-2.5 rounded-xl border transition ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800' : 'bg-gray-50 border-gray-300 text-gray-600 hover:bg-gray-100'}`}
-              aria-label="Volver"
+              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2.5 text-xs font-bold transition ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800' : 'bg-gray-50 border-gray-300 text-gray-600 hover:bg-gray-100'}`}
+              aria-label="Volver al panel principal"
+              title="Volver al panel principal"
             >
-              <ArrowLeft size={18} />
+              <ArrowLeft size={18} /> Panel
             </button>
             <div className="flex items-center gap-2.5 flex-1 min-w-0">
               <div className="p-2 bg-purple-500/15 rounded-xl border border-purple-500/25">
@@ -1538,7 +1463,7 @@ export default function PedidosSucursal() {
             </div>
             {esAdminReporte && (
               <button
-                onClick={() => navigate('/avisos')}
+                onClick={() => navigate('/notificaciones')}
                 className={`p-2.5 rounded-xl border transition ${darkMode ? 'bg-slate-900 border-slate-800 text-amber-400 hover:bg-slate-800' : 'bg-gray-50 border-gray-300 text-amber-600 hover:bg-gray-100'}`}
                 aria-label="Bandeja de avisos"
                 title="Bandeja de avisos"
@@ -1550,7 +1475,7 @@ export default function PedidosSucursal() {
               <PanelNotificaciones
                 titulo="Mis avisos"
                 textoVacio="Todavia no tenes avisos de tus pedidos."
-                rutaBandeja="/sucursal/avisos"
+                rutaBandeja="/notificaciones"
                 rutaPedido="/sucursal"
                 mostrarSucursal={false}
                 alAbrirAviso={(aviso) =>
@@ -1595,7 +1520,7 @@ export default function PedidosSucursal() {
               onClick={() => setVista('pedidos')}
               className={tabClase(vista === 'pedidos')}
             >
-              <ShoppingCart size={15} /> Pedidos
+              <ShoppingCart size={15} /> {esVistaAdmin ? (esAdmin ? 'Aprobar pedidos' : 'Consultar pedidos') : 'Pedidos'}
             </button>
             <button
               type="button"
@@ -1604,6 +1529,17 @@ export default function PedidosSucursal() {
             >
               <History size={15} /> Historial de pedidos
             </button>
+            {esSucursal && (
+              <button
+                type="button"
+                onClick={() => setMostrarEmergencia(true)}
+                disabled={!horarioPedidosAbierto}
+                title={!horarioPedidosAbierto ? 'Los pedidos cierran a las 16:00, hora de Bolivia.' : undefined}
+                className="flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-500 transition hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                🚨 {horarioPedidosAbierto ? 'Pedido de emergencia' : 'Pedidos cerrados'}
+              </button>
+            )}
             {esSucursal && (
               <button
                 type="button"
@@ -1645,6 +1581,11 @@ export default function PedidosSucursal() {
       </header>
 
       <main className="max-w-4xl mx-auto px-4 md:px-6 py-5 space-y-5">
+        {archivoPersonal.error && (
+          <div className={`mb-4 rounded-xl border p-3 text-sm ${darkMode ? 'border-amber-500/40 bg-amber-950/30 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+            No se pudo cargar el archivo personal. Ejecuta ARCHIVO_PERSONAL_HISTORIALES.sql en Supabase. {archivoPersonal.error}
+          </div>
+        )}
         {mensaje && (
           <div className={`flex items-start gap-3 p-4 rounded-2xl border ${
             mensaje.tipo === 'error'
@@ -1723,24 +1664,24 @@ export default function PedidosSucursal() {
                 <div className="ml-auto flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => { setVerArchivados(false); setSeleccionados([]); }}
-                    className={tabClase(!verArchivados)}
+                    onClick={() => { setVerArchivadosPersonales(false); setSeleccionados([]); }}
+                    className={tabClase(!verArchivadosPersonales)}
                   >
                     <History size={14} /> Historial ({historicosFiltrados.length})
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setVerArchivados(true); setSeleccionados([]); }}
-                    className={tabClase(verArchivados)}
+                    onClick={() => { setVerArchivadosPersonales(true); setSeleccionados([]); }}
+                    className={tabClase(verArchivadosPersonales)}
                   >
-                    <Archive size={14} /> Archivados ({archivadosFiltrados.length})
+                    <Archive size={14} /> Mi papelera ({archivadosPersonalesFiltrados.length})
                   </button>
                 </div>
               </div>
             </div>
 
             <h2 className={`text-xs font-bold uppercase tracking-wider mb-2.5 ${muted}`}>
-              {verArchivados ? 'Pedidos archivados' : 'Historial de pedidos'} ({listaHistorial.length})
+              {verArchivadosPersonales ? 'Mis pedidos archivados' : 'Historial de pedidos'} ({listaHistorial.length})
             </h2>
 
             {listaHistorial.length > 0 && (
@@ -1758,35 +1699,15 @@ export default function PedidosSucursal() {
                   <>
                     <span className={`text-xs font-bold ${muted}`}>{seleccionados.length} seleccionado(s)</span>
                     <div className="ml-auto flex flex-wrap gap-1.5">
-                      {verArchivados ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleArchivarMasivo(false)}
-                            disabled={procesandoMasivo}
-                            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold disabled:opacity-60 ${input}`}
-                          >
-                            <ArchiveRestore size={13} /> Restaurar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmarEliminarMasivo(true)}
-                            disabled={procesandoMasivo}
-                            className="flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-bold text-rose-500 transition hover:bg-rose-500/20 disabled:opacity-60"
-                          >
-                            {procesandoMasivo ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />} Eliminar
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleArchivarMasivo(true)}
-                          disabled={procesandoMasivo}
-                          className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold disabled:opacity-60 ${input}`}
-                        >
-                          {procesandoMasivo ? <Loader2 size={13} className="animate-spin" /> : <Archive size={13} />} Archivar
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleArchivarMasivo(!verArchivadosPersonales)}
+                        disabled={procesandoMasivo}
+                        className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold disabled:opacity-60 ${input}`}
+                      >
+                        {procesandoMasivo ? <Loader2 size={13} className="animate-spin" /> : verArchivadosPersonales ? <ArchiveRestore size={13} /> : <Archive size={13} />}
+                        {verArchivadosPersonales ? 'Restaurar para mí' : 'Mover a mi papelera'}
+                      </button>
                       <button
                         type="button"
                         onClick={limpiarSeleccion}
@@ -1803,12 +1724,12 @@ export default function PedidosSucursal() {
 
             {listaHistorial.length === 0 ? (
               <div className={`${card} border rounded-2xl py-12 text-center ${muted}`}>
-                {verArchivados ? (
+                {verArchivadosPersonales ? (
                   <>
                     <Archive size={28} className="mx-auto mb-2 opacity-40" />
-                    <p className="text-sm font-semibold">No hay pedidos archivados</p>
+                    <p className="text-sm font-semibold">Tu papelera está vacía</p>
                     <p className="text-xs mt-1">
-                      Archiva un pedido del historial para sacarlo de la lista principal
+                      Los pedidos que muevas aquí seguirán visibles para los demás usuarios.
                     </p>
                   </>
                 ) : (
@@ -1829,7 +1750,10 @@ export default function PedidosSucursal() {
               </div>
             ) : (
               <div className="space-y-2.5">
-                {listaHistorial.map((item) => renderHistorial(item, verArchivados))}
+                {listaHistorial.map((item) => renderHistorial(
+                  item,
+                  verArchivadosPersonales
+                ))}
               </div>
             )}
           </section>
@@ -1863,6 +1787,8 @@ export default function PedidosSucursal() {
           </div>
         ) : (
           <>
+            {!esSucursal && (
+              <>
             <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
               {[
                 { label: 'Pendientes', valor: resumen.pendientes, Icono: ShoppingCart, clases: 'text-amber-500 border-amber-500/25 bg-amber-500/10' },
@@ -1934,7 +1860,7 @@ export default function PedidosSucursal() {
               >
                 <AlertCircle size={16} className="shrink-0" />
                 <span className="flex-1 text-xs font-bold">
-                  Hay {resumen.reportesPendientes} {resumen.reportesPendientes === 1 ? 'reporte de entrega pendiente' : 'reportes de entrega pendientes'} antes de que venza el plazo de 7 días.
+                  Hay {resumen.reportesPendientes} {resumen.reportesPendientes === 1 ? 'reporte de entrega pendiente' : 'reportes de entrega pendientes'} antes de que venza el plazo de {HORAS_REPORTE_ENTREGA} horas.
                 </span>
                 <span className="text-[11px] font-bold underline">Ver historial</span>
               </button>
@@ -1991,17 +1917,7 @@ export default function PedidosSucursal() {
                 )}
               </div>
             )}
-
-            {inventarioSucursal && (
-              <div className={`mb-4 rounded-xl border p-3 ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-gray-200'}`}>
-                <p className={`text-[10px] font-bold uppercase tracking-wider ${muted} mb-2`}>Pollo crudo disponible hoy</p>
-                <div className="flex gap-4">
-                  <div className={`flex-1 rounded-lg p-2 ${darkMode ? 'bg-slate-800' : 'bg-gray-100'}`}>
-                    <p className={`text-[9px] ${muted}`}>Crudo</p>
-                    <p className={`text-sm font-bold ${strong}`}>{stockCrudoActualSucursal(inventarioSucursal)}</p>
-                  </div>
-                </div>
-              </div>
+              </>
             )}
 
             <section>
@@ -2095,16 +2011,6 @@ export default function PedidosSucursal() {
                     </button>
                   </div>
                 )}
-                {esSucursal && (
-                  <div className="mb-3">
-                    <button
-                      onClick={() => setMostrarEmergencia(true)}
-                      className="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-red-700"
-                    >
-                      🚨 Pedido de emergencia
-                    </button>
-                  </div>
-                )}
                 <div className="space-y-2.5">{activosFiltrados.map(renderPedido)}</div>
                 </>
               )}
@@ -2133,6 +2039,11 @@ export default function PedidosSucursal() {
                 <p className={`mt-1 text-xs ${muted}`}>
                   Crea un pedido urgente para tu sucursal. Aparecerá marcado como emergencia para el dueño y operaciones.
                 </p>
+                {!horarioPedidosAbierto && (
+                  <p className="mt-2 text-xs font-semibold text-red-500">
+                    El plazo para pedidos de emergencia cerró a las 16:00, hora de Bolivia.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -2149,6 +2060,50 @@ export default function PedidosSucursal() {
               className={`w-full px-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
               placeholder="Cantidad de unidades"
             />
+            {excedeDisponibleEmergencia && (
+              <p className="mt-2 text-xs font-bold text-amber-500">
+                Pediste más de lo disponible en planta ({unidadesDisponiblesEmergencia} u).
+              </p>
+            )}
+
+            <section className={`mt-3 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-950/60' : 'border-gray-200 bg-gray-50'}`}>
+              <div className="flex items-center justify-between gap-2">
+                <p className={`text-xs font-bold ${label}`}>Disponibilidad actual de planta</p>
+                <button
+                  type="button"
+                  onClick={cargarDisponibilidadEmergencia}
+                  disabled={cargandoDisponibilidadEmergencia}
+                  className={`rounded-lg p-1.5 ${muted} transition hover:bg-black/5 disabled:opacity-50`}
+                  aria-label="Actualizar disponibilidad de planta"
+                  title="Actualizar disponibilidad"
+                >
+                  <RefreshCw size={14} className={cargandoDisponibilidadEmergencia ? 'animate-spin' : ''} />
+                </button>
+              </div>
+              {errorDisponibilidadEmergencia ? (
+                <p className="mt-2 text-xs text-red-500">{errorDisponibilidadEmergencia}</p>
+              ) : cargandoDisponibilidadEmergencia && !disponibilidadEmergencia ? (
+                <p className={`mt-2 text-xs ${muted}`}>Consultando inventario...</p>
+              ) : disponibilidadEmergencia ? (
+                <>
+                  <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+                    <div>
+                      <p className={`text-[10px] ${muted}`}>En planta</p>
+                      <p className={`text-sm font-black ${strong}`}>{Number(disponibilidadEmergencia.unidades_stock) || 0} u</p>
+                    </div>
+                    <div>
+                      <p className={`text-[10px] ${muted}`}>Reservadas</p>
+                      <p className={`text-sm font-black ${strong}`}>{Number(disponibilidadEmergencia.unidades_reservadas) || 0} u</p>
+                    </div>
+                    <div>
+                      <p className={`text-[10px] ${muted}`}>Disponibles</p>
+                      <p className={`text-sm font-black text-emerald-500`}>{Number(disponibilidadEmergencia.unidades_disponibles) || 0} u</p>
+                    </div>
+                  </div>
+                  <p className={`mt-2 text-[10px] ${muted}`}>La disponibilidad puede cambiar mientras se procesa el pedido.</p>
+                </>
+              ) : null}
+            </section>
 
             <label className={`mt-3 block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
               Motivo de emergencia
@@ -2175,10 +2130,10 @@ export default function PedidosSucursal() {
               </button>
               <button
                 type="submit"
-                disabled={enviandoEmergencia}
+                disabled={enviandoEmergencia || !horarioPedidosAbierto || excedeDisponibleEmergencia}
                 className="flex-1 px-4 py-2.5 rounded-xl text-sm font-bold text-white bg-red-600 hover:bg-red-700 transition disabled:opacity-50"
               >
-                {enviandoEmergencia ? 'Enviando...' : 'Crear emergencia'}
+                {enviandoEmergencia ? 'Enviando...' : horarioPedidosAbierto ? 'Crear emergencia' : 'Pedidos cerrados'}
               </button>
             </div>
           </form>
@@ -2187,135 +2142,6 @@ export default function PedidosSucursal() {
 
       {/* La recepción ya no usa modal: el formulario va dentro de
           la tarjeta del pedido, en PedidosSucursal (renderPedido). */}
-
-      {/* Rechazo del pedido: el motivo es obligatorio */}
-      {rechazando && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-          <form
-            onSubmit={handleRechazar}
-            className={`w-full max-w-md rounded-2xl border p-5 shadow-2xl ${card}`}
-          >
-            <div className="flex items-start gap-3">
-              <span className="p-2.5 rounded-xl border bg-rose-500/10 text-rose-500 border-rose-500/20 shrink-0">
-                <XCircle size={17} />
-              </span>
-              <div className="min-w-0">
-                <h3 className={`text-base font-black ${strong}`}>
-                  Rechazar pedido #{rechazando.id}
-                </h3>
-                <p className={`mt-1 text-xs ${muted}`}>
-                  Escribe por qué no lo quieres. El motivo queda guardado y el administrador lo recibe en sus avisos.
-                </p>
-              </div>
-            </div>
-
-            <label className={`mt-4 block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
-              Motivo del rechazo *
-            </label>
-            <textarea
-              value={motivoRechazo}
-              onChange={(e) => setMotivoRechazo(e.target.value)}
-              rows={4}
-              maxLength={500}
-              autoFocus
-              placeholder="Por ejemplo: pedimos de más, la sucursal ya tiene suficiente pollo"
-              className={`w-full px-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
-            />
-            <p className={`mt-1.5 text-[11px] ${motivoRechazo.trim().length < 5 ? 'text-amber-500' : muted}`}>
-              {motivoRechazo.trim().length < 5
-                ? 'Escribe al menos 5 caracteres.'
-                : `${motivoRechazo.trim().length} de 500 caracteres`}
-            </p>
-
-            <label className={`mt-3 block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
-              Fotos de evidencia (opcional)
-            </label>
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={(e) => setFotosRechazo(Array.from(e.target.files || []))}
-              className={`w-full px-4 py-2 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
-            />
-            {fotosRechazo.length > 0 && (
-              <p className={`mt-1 text-[11px] ${muted}`}>
-                {fotosRechazo.length} foto(s) seleccionada(s)
-              </p>
-            )}
-
-            <div className="mt-5 flex gap-2">
-              <button
-                type="button"
-                onClick={() => { setRechazando(null); setMotivoRechazo(''); setFotosRechazo([]); }}
-                className={`flex-1 px-4 py-2.5 rounded-xl text-sm font-bold border transition ${
-                  darkMode
-                    ? 'border-slate-800 text-slate-400 hover:bg-slate-800'
-                    : 'border-gray-300 text-gray-600 hover:bg-gray-50'
-                }`}
-              >
-                Volver
-              </button>
-              <button
-                type="submit"
-                disabled={enviandoRechazo || motivoRechazo.trim().length < 5}
-                className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 text-sm font-bold text-white transition hover:bg-rose-700 disabled:opacity-60"
-              >
-                {enviandoRechazo
-                  ? <Loader2 size={16} className="animate-spin" />
-                  : <XCircle size={16} />}
-                Rechazar pedido
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Borrar definitivamente un pedido archivado */}
-      {porEliminar && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-          <div className={`w-full max-w-md rounded-2xl border p-5 shadow-2xl ${card}`}>
-            <div className="flex items-start gap-3">
-              <span className="p-2.5 rounded-xl border bg-rose-500/10 text-rose-500 border-rose-500/20 shrink-0">
-                <Trash2 size={17} />
-              </span>
-              <div className="min-w-0">
-                <h3 className={`text-base font-black ${strong}`}>
-                  Eliminar pedido #{porEliminar.id}
-                </h3>
-                <p className={`mt-1 text-xs ${muted}`}>
-                  Se borra el pedido, su recepción y su reporte para siempre. Esta acción no se puede deshacer.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-5 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setPorEliminar(null)}
-                disabled={eliminando}
-                className={`flex-1 rounded-xl border px-4 py-2.5 text-sm font-bold transition disabled:opacity-60 ${
-                  darkMode
-                    ? 'border-slate-800 text-slate-400 hover:bg-slate-800'
-                    : 'border-gray-300 text-gray-600 hover:bg-gray-50'
-                }`}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleEliminarArchivado}
-                disabled={eliminando}
-                className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-rose-700 disabled:opacity-60"
-              >
-                {eliminando
-                  ? <Loader2 size={16} className="animate-spin" />
-                  : <Trash2 size={16} />}
-                {eliminando ? 'Eliminando...' : 'Eliminar'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Modal: reporte de entrega */}
       {reporteAbierto && (
@@ -2327,41 +2153,84 @@ export default function PedidosSucursal() {
               </span>
               <div className="min-w-0">
                 <h3 className={`text-base font-black ${strong}`}>
-                  Reporte de entrega · Pedido #{reporteAbierto.id}
+                  Respuesta para el dueño · Pedido #{reporteAbierto.id}
                 </h3>
                 <p className={`mt-1 text-xs ${muted}`}>
-                  Marcá el estado del pollo, escribí una observación o adjuntá fotos. El reporte le llega al administrador.
+                  Indica si todo llegó bien o reporta un problema. Si hubo un problema, describe qué pasó; el dueño recibirá la respuesta y podrá enviarla al administrador.
                 </p>
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              {ESTADOS_PRODUCTO.map((opcion) => {
-                const activo = (estadoEntrega[reporteAbierto.id] || '') === opcion.valor;
-                return (
-                  <button
-                    key={opcion.valor}
-                    type="button"
-                    onClick={() => setEstadoEntrega((actuales) => ({
-                      ...actuales,
-                      [reporteAbierto.id]: activo ? '' : opcion.valor,
-                    }))}
-                    className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-[11px] font-bold border transition ${
-                      activo
-                        ? 'bg-purple-500/15 border-purple-500/40 text-purple-500'
-                        : darkMode
-                          ? 'bg-slate-950/60 border-slate-800 text-slate-300 hover:bg-slate-800'
-                          : 'bg-white border-gray-300 text-gray-600 hover:bg-gray-100'
-                    }`}
-                  >
-                    {activo
-                      ? <CheckCircle size={13} className="shrink-0" />
-                      : <span className="h-3 w-3 shrink-0 rounded-full border border-current" />}
-                    {opcion.label}
-                  </button>
-                );
-              })}
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setModoEntrega((actuales) => ({ ...actuales, [reporteAbierto.id]: 'CONFORME' }));
+                  setEstadoEntrega((actuales) => ({ ...actuales, [reporteAbierto.id]: '' }));
+                }}
+                aria-pressed={modoEntrega[reporteAbierto.id] === 'CONFORME'}
+                className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-bold transition ${
+                  modoEntrega[reporteAbierto.id] === 'CONFORME'
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-500'
+                    : darkMode
+                      ? 'border-slate-800 bg-slate-950/60 text-slate-300 hover:bg-slate-800'
+                      : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                <CheckCircle size={14} /> Todo me llegó bien
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setModoEntrega((actuales) => ({ ...actuales, [reporteAbierto.id]: 'PROBLEMA' }));
+                  setEstadoEntrega((actuales) => ({ ...actuales, [reporteAbierto.id]: '' }));
+                }}
+                aria-pressed={modoEntrega[reporteAbierto.id] === 'PROBLEMA'}
+                className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-bold transition ${
+                  modoEntrega[reporteAbierto.id] === 'PROBLEMA'
+                    ? 'border-rose-500/50 bg-rose-500/15 text-rose-500'
+                    : darkMode
+                      ? 'border-slate-800 bg-slate-950/60 text-slate-300 hover:bg-slate-800'
+                      : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                <AlertCircle size={14} /> Reportar un problema
+              </button>
             </div>
+
+            {modoEntrega[reporteAbierto.id] === 'PROBLEMA' && (
+              <div className="mt-3">
+                <p className={`mb-1.5 text-[11px] font-semibold ${muted}`}>¿Qué problema encontraste? *</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ESTADOS_PROBLEMA.map((opcion) => {
+                    const activo = estadoEntrega[reporteAbierto.id] === opcion.valor;
+                    return (
+                      <button
+                        key={opcion.valor}
+                        type="button"
+                        onClick={() => setEstadoEntrega((actuales) => ({
+                          ...actuales,
+                          [reporteAbierto.id]: activo ? '' : opcion.valor,
+                        }))}
+                        aria-pressed={activo}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] font-bold transition ${
+                          activo
+                            ? 'border-rose-500/40 bg-rose-500/15 text-rose-500'
+                            : darkMode
+                              ? 'border-slate-800 bg-slate-950/60 text-slate-300 hover:bg-slate-800'
+                              : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-100'
+                        }`}
+                      >
+                        {activo
+                          ? <CheckCircle size={13} className="shrink-0" />
+                          : <span className="h-3 w-3 shrink-0 rounded-full border border-current" />}
+                        {opcion.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <textarea
               rows={4}
@@ -2371,12 +2240,56 @@ export default function PedidosSucursal() {
                 ...actuales,
                 [reporteAbierto.id]: e.target.value,
               }))}
-              placeholder="Escribe aquí la observación sobre el pedido recibido"
+              placeholder={modoEntrega[reporteAbierto.id] === 'PROBLEMA'
+                ? 'Describe el problema encontrado (obligatorio)'
+                : 'Observación adicional (opcional)'}
               className={`mt-3 w-full rounded-lg border px-3 py-2 text-sm ${input}`}
             />
+            {(fotosEntrega[reporteAbierto.id] || []).filter((fotoGuardada) => typeof fotoGuardada === 'string').length > 0 && (
+              <div className="mt-3">
+                <p className={`mb-1.5 text-[11px] font-semibold ${muted}`}>Fotos ya adjuntas</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(fotosEntrega[reporteAbierto.id] || [])
+                    .filter((fotoGuardada) => typeof fotoGuardada === 'string')
+                    .map((ruta) => (
+                      <span key={ruta} className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => verEvidencia('Foto del reporte de entrega', ruta)}
+                          className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${input}`}
+                        >
+                          <Images size={12} /> Ver foto
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFotosEntrega((actuales) => ({
+                            ...actuales,
+                            [reporteAbierto.id]: (actuales[reporteAbierto.id] || []).filter((fotoGuardada) => fotoGuardada !== ruta),
+                          }))}
+                          className="rounded-lg border border-rose-500/30 px-2 py-1 text-[11px] font-bold text-rose-500"
+                        >
+                          Quitar
+                        </button>
+                      </span>
+                    ))}
+                </div>
+              </div>
+            )}
             <FotosObservaciones
-              fotos={fotosEntrega[reporteAbierto.id] || []}
-              onCambio={(fotos) => setFotosEntrega((actuales) => ({ ...actuales, [reporteAbierto.id]: fotos }))}
+              fotos={(fotosEntrega[reporteAbierto.id] || []).filter((fotoNueva) => typeof fotoNueva !== 'string')}
+              maximo={Math.max(
+                0,
+                MAXIMO_FOTOS_OBSERVACIONES
+                  - (fotosEntrega[reporteAbierto.id] || []).filter((fotoGuardada) => typeof fotoGuardada === 'string').length
+              )}
+              onCambio={(fotos) => setFotosEntrega((actuales) => ({
+                ...actuales,
+                [reporteAbierto.id]: [
+                  ...(actuales[reporteAbierto.id] || []).filter((fotoGuardada) => typeof fotoGuardada === 'string'),
+                  ...fotos,
+                ],
+              }))}
+              etiqueta="Fotos nuevas"
               onError={(texto) => setMensaje({ tipo: 'error', texto })}
               theme={{ borde: bordeInput, texto: label, tenue: muted, hoja: card }}
             />
@@ -2417,7 +2330,9 @@ export default function PedidosSucursal() {
                   {enviandoObservacionPedido === reporteAbierto.id
                     ? <Loader2 size={16} className="animate-spin" />
                     : <FileCheck2 size={16} />}
-                  {enviandoObservacionPedido === reporteAbierto.id ? 'Enviando...' : 'Enviar reporte'}
+                  {enviandoObservacionPedido === reporteAbierto.id
+                    ? 'Guardando...'
+                    : reporteAbierto.reporte_entrega ? 'Guardar cambios' : 'Enviar respuesta'}
                 </button>
               </div>
             </div>
@@ -2425,73 +2340,41 @@ export default function PedidosSucursal() {
         </div>
       )}
 
-      {/* Modal: eliminar seleccionados (masivo) */}
-      {confirmarEliminarMasivo && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-          <div className={`w-full max-w-md rounded-2xl border p-5 shadow-2xl ${card}`}>
-            <div className="flex items-start gap-3">
-              <span className="p-2.5 rounded-xl border bg-rose-500/10 text-rose-500 border-rose-500/20 shrink-0">
-                <Trash2 size={17} />
-              </span>
-              <div className="min-w-0">
-                <h3 className={`text-base font-black ${strong}`}>
-                  Eliminar {seleccionados.length} pedido(s)
-                </h3>
-                <p className={`mt-1 text-xs ${muted}`}>
-                  Se borran los pedidos seleccionados, su recepción y su reporte para siempre. Esta acción no se puede deshacer.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-5 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmarEliminarMasivo(false)}
-                disabled={procesandoMasivo}
-                className={`flex-1 rounded-xl border px-4 py-2.5 text-sm font-bold transition disabled:opacity-60 ${
-                  darkMode
-                    ? 'border-slate-800 text-slate-400 hover:bg-slate-800'
-                    : 'border-gray-300 text-gray-600 hover:bg-gray-50'
-                }`}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleEliminarMasivo}
-                disabled={procesandoMasivo}
-                className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-rose-700 disabled:opacity-60"
-              >
-                {procesandoMasivo
-                  ? <Loader2 size={16} className="animate-spin" />
-                  : <Trash2 size={16} />}
-                {procesandoMasivo ? 'Eliminando...' : 'Eliminar'}
-              </button>
-            </div>
-          </div>
+      {recibiendo && (
+        <div
+          className="fixed inset-0 z-[55] flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm md:p-5"
+          onMouseDown={(evento) => {
+            if (evento.target === evento.currentTarget && !enviando) setRecibiendo(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-recepcion-pedido"
+            className={`max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl ${card}`}
+          >
+            <FormularioRecepcion
+              pedido={recibiendo}
+              form={formRecepcion}
+              onForm={setFormRecepcion}
+              onFoto={setFoto}
+              onFirma={setFirma}
+              fotosExtra={fotosExtra}
+              onFotosExtra={setFotosExtra}
+              onSubmit={handleRecepcion}
+              onCancel={() => {
+                if (!enviando) setRecibiendo(null);
+              }}
+              onError={(texto) => setMensaje({ tipo: 'error', texto })}
+              enviando={enviando}
+              hayFaltantes={hayFaltantesEnRecepcion}
+              excede={excedeEnRecepcion}
+              faltaObservacion={faltaObservacionFaltante}
+              theme={{ input, label, muted, strong, bordeInput, hoja: card }}
+            />
+          </section>
         </div>
       )}
-
-      <ModalConfirmar
-        config={pedidoAConfirmar ? {
-          titulo: `Cancelar pedido #${pedidoAConfirmar.id}`,
-          mensaje: 'El pedido se va a cancelar y no se puede recuperar. Por favor, escribí el motivo:',
-          labelConfirmar: 'Cancelar pedido',
-          variante: 'danger',
-          onConfirmar: () => handleCancelar(pedidoAConfirmar.id, motivoRechazo),
-          inputMotivo: {
-            value: motivoRechazo,
-            onChange: (e) => setMotivoRechazo(e.target.value),
-            placeholder: 'Motivo de la cancelación...',
-            minLength: 5,
-            maxLength: 500,
-          }
-        } : null}
-        onCerrar={() => {
-          if (!enviandoRechazo) setPedidoAConfirmar(null);
-        }}
-        cargando={enviandoRechazo}
-      />
 
       {/* Visor de evidencia */}
       {viendoEvidencia && (

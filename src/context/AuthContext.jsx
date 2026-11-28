@@ -1,10 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../config/supabaseClient';
-import {
-  authRepository,
-  consumirLogoutSolicitado,
-  limpiarLogoutSolicitado,
-} from '../repositories/AuthRepository';
+import { authRepository } from '../repositories/AuthRepository';
 
 const AuthContext = createContext();
 
@@ -12,37 +8,14 @@ export const AuthProvider = ({ children }) => {
   const [usuario, setUsuario] = useState(null);
   const [perfil, setPerfil] = useState(null);
   const [cargando, setCargando] = useState(true);
-  const [perfilError, setPerfilError] = useState(null);
-  const [sesionExpirada, setSesionExpirada] = useState(false);
-  const habiaUsuarioRef = useRef(false);
 
   useEffect(() => {
-    // Este efecto solo sigue la sesion. El perfil se pide aparte, en
-    // otro efecto, para no consultar Supabase dentro del callback de
-    // auth mientras el cliente tiene bloqueado el almacenamiento.
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+ 
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setUsuario(session?.user ?? null);
-
-      // Con sesion activa (login nuevo, token renovado) la sesion deja
-      // de estar expirada. Sin esto, despues de un "Salir" la marca
-      // quedaba encendida para siempre y cada login rebotaba al inicio.
-      if (session?.user) {
-        habiaUsuarioRef.current = true;
-        limpiarLogoutSolicitado();
-        setSesionExpirada(false);
-        return;
-      }
-
-      setPerfil(null);
-      setPerfilError(null);
-      setCargando(false);
-
-      // Solo es una expiracion si habia una sesion y el usuario no
-      // apreto "Salir".
-      if (event === 'SIGNED_OUT') {
-        const logoutManual = consumirLogoutSolicitado();
-        setSesionExpirada(!logoutManual && habiaUsuarioRef.current);
-        habiaUsuarioRef.current = false;
+      if (!session?.user) {
+        setPerfil(null);
+        setCargando(false);
       }
     });
 
@@ -68,7 +41,6 @@ export const AuthProvider = ({ children }) => {
 
     let activa = true;
     setPerfil(null);
-    setPerfilError(null);
     setCargando(true);
 
     authRepository
@@ -78,10 +50,7 @@ export const AuthProvider = ({ children }) => {
       })
       .catch((err) => {
         console.error('Error al obtener perfil:', err);
-        if (activa) {
-          setPerfil(null);
-          setPerfilError(err.message || 'No se pudo cargar el perfil');
-        }
+        if (activa) setPerfil(null);
       })
       .finally(() => {
         if (activa) setCargando(false);
@@ -91,8 +60,8 @@ export const AuthProvider = ({ children }) => {
   }, [usuarioId]);
 
   const valor = useMemo(
-    () => ({ usuario, perfil, perfilError, cargando, recargarPerfil, sesionExpirada, setSesionExpirada }),
-    [usuario, perfil, perfilError, cargando, recargarPerfil, sesionExpirada]
+    () => ({ usuario, perfil, cargando, recargarPerfil }),
+    [usuario, perfil, cargando, recargarPerfil]
   );
 
   return (

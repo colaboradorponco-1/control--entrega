@@ -101,6 +101,21 @@ REVOKE ALL ON FUNCTION public.avisar_usuarios_sucursal(
   INT, TEXT, TEXT, TEXT, INT, TEXT, INT, INT, INT, TEXT, TEXT
 ) FROM authenticated;
 
+/*
+-- El trigger viejo de estados: OBSOLETA - NO CORRER
+-- -----------------------------------------------------------------------------
+--  Este trigger solo avisaba a la sucursal cuando el pedido pasaba a
+--  APROBADO, LISTO o RECOGIDO. Ahora hay UN trigger para todo el ciclo
+--  (pedido nuevo, aprobación, preparación, listo, en camino, cancelado
+--  y rechazado) que avisa a TODOS los que deben enterarse:
+--  administración, superadministración, planta, despacho, sucursal y
+--  dueño.
+--
+--  Versión vigente:  supabase/AVISOS_PEDIDOS_COMPLETOS.sql
+--
+--  Si se corre el trigger viejo junto al nuevo, la sucursal recibe
+--  el aviso dos veces por cada etapa.
+
 CREATE OR REPLACE FUNCTION public.avisar_sucursal_cambio_estado()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -161,6 +176,7 @@ CREATE TRIGGER pedidos_avisar_sucursal
   AFTER UPDATE OF estado ON public.pedidos
   FOR EACH ROW
   EXECUTE FUNCTION public.avisar_sucursal_cambio_estado();
+*/
 
 CREATE OR REPLACE FUNCTION public.avisar_sucursal_faltantes()
 RETURNS TRIGGER

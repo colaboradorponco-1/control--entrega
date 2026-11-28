@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, Images, X, Plus } from 'lucide-react';
 
-const MAXIMO = 7;
+export const MAXIMO_FOTOS_OBSERVACIONES = 7;
 const TEMA_VACIO = {};
 
 /**
@@ -18,6 +18,7 @@ export default function FotosObservaciones({
   onError,
   theme = TEMA_VACIO,
   etiqueta = 'Fotos de apoyo',
+  maximo = MAXIMO_FOTOS_OBSERVACIONES,
 }) {
   const inputCamara = useRef(null);
   const inputGaleria = useRef(null);
@@ -62,7 +63,7 @@ export default function FotosObservaciones({
       onError?.('Algunos archivos no son imagenes y se descartaron');
     }
 
-    const cupo = MAXIMO - fotos.length;
+    const cupo = maximo - fotos.length;
     if (cupo <= 0) return;
     if (validos.length > cupo) {
       onError?.(`Solo caben ${cupo} foto${cupo === 1 ? '' : 's'} mas`);
@@ -85,7 +86,7 @@ export default function FotosObservaciones({
     onCambio(fotos.filter((_, n) => n !== i));
   };
 
-  const lleno = fotos.length >= MAXIMO;
+  const lleno = fotos.length >= maximo;
 
   return (
     <div>
@@ -94,7 +95,7 @@ export default function FotosObservaciones({
           {etiqueta}
         </label>
         <span className={`text-[11px] font-semibold ${tenue}`}>
-          {fotos.length} de {MAXIMO}
+          {fotos.length} de {maximo}
         </span>
       </div>
 

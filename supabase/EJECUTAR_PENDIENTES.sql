@@ -21,7 +21,7 @@ AS $$
 DECLARE
   v_pedido public.pedidos;
 BEGIN
-  IF public.get_user_rol() NOT IN ('despachador', 'administrador') THEN
+  IF public.get_user_rol() IS DISTINCT FROM 'despachador' THEN
     RAISE EXCEPTION 'Solo el despachador puede recoger un pedido';
   END IF;
 
@@ -141,12 +141,25 @@ BEGIN
     RAISE EXCEPTION 'Solo el administrador puede modificar los datos de un pedido';
   END IF;
 
-  IF v_rol = 'sucursal' AND NEW.estado <> 'CANCELADO' THEN
+  IF v_rol = 'dueno' THEN
+    IF NEW.estado <> 'CANCELADO' OR OLD.estado <> 'PENDIENTE' THEN
+      RAISE EXCEPTION 'El dueño solo puede cancelar pedidos pendientes.';
+    END IF;
+    IF OLD.sucursal_id IS NULL
+       OR NOT public.get_user_es_dueno()
+       OR NOT (OLD.sucursal_id = ANY(public.get_user_sucursales_dueno())) THEN
+      RAISE EXCEPTION 'Solo puedes cancelar pedidos de tus sucursales asignadas.'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF v_rol = 'sucursal' THEN
     IF NEW.estado = 'ENTREGADO'
        AND EXISTS (SELECT 1 FROM public.pedido_recepciones r WHERE r.pedido_id = OLD.id) THEN
       RETURN NEW;
     END IF;
-    RAISE EXCEPTION 'La sucursal solo puede cancelar el pedido';
+    RAISE EXCEPTION 'La sucursal no puede cancelar pedidos.';
   END IF;
 
   -- No se puede retroceder el estado
@@ -713,4 +726,3 @@ GRANT EXECUTE ON FUNCTION public.confirmar_entrega_despacho(INT, TEXT) TO authen
 -- ############################################################################
 --  FIN
 -- ############################################################################
-

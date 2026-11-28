@@ -87,6 +87,9 @@ BEGIN
     RAISE EXCEPTION 'Solo una sucursal puede crear un pedido de emergencia.'
       USING ERRCODE = '42501';
   END IF;
+  IF (now() AT TIME ZONE 'America/La_Paz')::TIME >= TIME '16:00' THEN
+    RAISE EXCEPTION 'Los pedidos de emergencia se reciben hasta las 16:00, hora de Bolivia.';
+  END IF;
   IF p_unidades IS NULL OR p_unidades <= 0 THEN
     RAISE EXCEPTION 'Las unidades deben ser un número entero mayor que cero.';
   END IF;
@@ -116,6 +119,27 @@ $$;
 
 REVOKE ALL ON FUNCTION public.crear_pedido_emergencia(BIGINT, INTEGER, TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.crear_pedido_emergencia(BIGINT, INTEGER, TEXT) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.validar_horario_pedido_emergencia()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF NEW.emergencia IS TRUE
+     AND (now() AT TIME ZONE 'America/La_Paz')::TIME >= TIME '16:00' THEN
+    RAISE EXCEPTION 'Los pedidos de emergencia se reciben hasta las 16:00, hora de Bolivia.';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS pedidos_bloquear_emergencia_fuera_horario ON public.pedidos;
+CREATE TRIGGER pedidos_bloquear_emergencia_fuera_horario
+  BEFORE INSERT ON public.pedidos
+  FOR EACH ROW
+  EXECUTE FUNCTION public.validar_horario_pedido_emergencia();
 
 -- 6. Realtime
 DO $$

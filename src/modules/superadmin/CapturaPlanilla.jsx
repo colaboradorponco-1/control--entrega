@@ -11,7 +11,6 @@ import { aISO, diasDeSemana, inicioSemana } from './planillaUtils';
 const TITULOS = {
   compras: 'Registro de Compras por Proveedor',
   ventas: 'Control de Ventas por Sucursal',
-  inventario: 'Control de Stock / Inventario Diario',
 };
 
 const CAMPOS_VENTA = [
@@ -101,7 +100,6 @@ export default function CapturaPlanilla() {
   const [error, setError] = useState('');
   const [aviso, setAviso] = useState('');
   const [cerrada, setCerrada] = useState(false);
-  const [archivada, setArchivada] = useState(false);
   const [confirmacionCierre, setConfirmacionCierre] = useState(false);
 
   const oscuro = darkMode;
@@ -137,17 +135,6 @@ export default function CapturaPlanilla() {
         });
 
         if (tipo === 'compras') {
-          const estadoArchivado = await planillaRepository.obtenerEstadoPlanillaComprasArchivada({
-            proveedorId: entidadId,
-            semanaInicio: desde,
-          });
-          if (estadoArchivado) {
-            if (vigente) {
-              setArchivada(true);
-              setError('Esta planilla está archivada. Restáurala desde “Archivadas” antes de editarla.');
-            }
-            return;
-          }
           const compras = await planillaRepository.comprasSemana({ desde, hasta });
           const delProveedor = compras.filter((compra) => compra.proveedor_id === Number(entidadId));
           tieneDatosGuardados = delProveedor.length > 0;
@@ -215,7 +202,6 @@ export default function CapturaPlanilla() {
           setValores(filas);
           setPendientes({});
           setCerrada(estadoCerrado);
-          setArchivada(false);
           setAviso(tieneDatosGuardados
             ? 'Se cargó la planilla guardada de esta semana. Puedes editarla y guardar los cambios.'
             : '');
@@ -235,32 +221,6 @@ export default function CapturaPlanilla() {
   }, [desde, entidadId, fechas, hasta, tipo]);
   if (!TITULOS[tipo] || !fechaElegida || !entidadId || !semana) return null;
 
-  if (archivada) {
-    return (
-      <main className={`min-h-screen px-4 py-8 ${oscuro ? 'bg-slate-950' : 'bg-gray-100'}`}>
-        <section className={`mx-auto max-w-2xl rounded-2xl border p-5 shadow-lg md:p-8 ${hoja}`}>
-          <h1 className="text-lg font-black">Planilla archivada</h1>
-          <p className={`mt-3 text-sm ${muted}`}>
-            Esta planilla está archivada y no se puede editar. Restáurala desde la lista de archivadas para continuar.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate('/planilla', {
-              replace: true,
-              state: {
-                fechaCaptura: fechaElegida,
-                verComprasArchivadas: true,
-              },
-            })}
-            className="mt-5 rounded-lg bg-amber-400 px-4 py-2 text-sm font-bold text-amber-950 hover:bg-amber-300"
-          >
-            Volver a planillas archivadas
-          </button>
-        </section>
-      </main>
-    );
-  }
-
   const cambiar = (fecha, campo, nuevoValor) => {
     setError('');
     setAviso('');
@@ -272,10 +232,6 @@ export default function CapturaPlanilla() {
   };
 
   const guardarDatos = async () => {
-    if (archivada) {
-      setError('Esta planilla está archivada. Restáurala antes de editarla.');
-      return false;
-    }
     if (cerrada) return false;
     if (!cargada) {
       setError('No se guardó porque no se pudo cargar primero la planilla desde la base de datos.');

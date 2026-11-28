@@ -4,8 +4,7 @@ import { authRepository } from '../repositories/AuthRepository';
 import { useMemo } from 'react';
 
 /**
- * Permite al superadministrador acceder a las rutas de administrador,
- * salvo las rutas que lo excluyen explícitamente.
+ * Cada ruta debe incluir explícitamente los roles que pueden acceder.
  */
 export default function ProtectedRoute({ children, rolesPermitidos, excluirSuperadmin }) {
   const { usuario, perfil, perfilError, cargando, sesionExpirada } = useAuth();
@@ -63,15 +62,11 @@ export default function ProtectedRoute({ children, rolesPermitidos, excluirSuper
 
   const rolActual = perfil.roles?.nombre;
   const esSuperadmin = ['superadmin', 'superadministrador'].includes(rolActual);
-  const superadminPermitido = esSuperadmin
-    && !excluirSuperadmin
-    && (
-      rolesPermitidos?.includes('administrador')
-      || rolesPermitidos?.includes('superadministrador')
-      || rolesPermitidos?.includes('superadmin')
-    );
+  const rolesActuales = esSuperadmin ? ['superadmin', 'superadministrador'] : [rolActual];
+  const rolPermitido = !rolesPermitidos
+    || rolesActuales.some((rol) => rolesPermitidos.includes(rol));
 
-  if (rolesPermitidos && !rolesPermitidos.includes(rolActual) && !superadminPermitido) {
+  if (!rolPermitido || (excluirSuperadmin && esSuperadmin)) {
     return <Navigate to="/panel" replace />;
   }
 

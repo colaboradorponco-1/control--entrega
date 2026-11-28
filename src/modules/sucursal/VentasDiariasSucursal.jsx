@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Archive, CheckCircle, Loader2, Lock, Play, TrendingUp, Trash2, Unlock, X, XCircle } from 'lucide-react';
+import { AlertCircle, Archive, CheckCircle, Loader2, Lock, Play, TrendingUp, Unlock, X, XCircle } from 'lucide-react';
 import { planillaRepository } from '../../repositories/planillaRepository';
+import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
+import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
 
 const fechaHoyBolivia = () => {
   const partes = new Intl.DateTimeFormat('en-CA', {
@@ -22,8 +24,9 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
   const [mensaje, setMensaje] = useState(null);
   const [iniciadaEn, setIniciadaEn] = useState(null);
   const [cerradaEn, setCerradaEn] = useState(null);
-  const [archivadaEn, setArchivadaEn] = useState(null);
   const [bandejaHistorial, setBandejaHistorial] = useState('activos');
+  const archivoPersonal = useArchivoPersonal(TIPOS_ARCHIVO_PERSONAL.PLANILLAS_VENTAS_SUCURSAL);
+  const clavePlanilla = (dia) => `${sucursalId}:${dia}`;
   const [mostrarPlanilla, setMostrarPlanilla] = useState(true);
   const fechaSeleccionadaRef = useRef(fechaHoyBolivia());
 
@@ -40,7 +43,6 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
       const actual = registro[0] || null;
       setIniciadaEn(actual?.iniciada_en || null);
       setCerradaEn(actual?.cerrada_en || null);
-      setArchivadaEn(actual?.archivada_en || null);
       setFormulario({
         unidades: actual ? String(actual.unidades) : '',
         transacciones: actual ? String(actual.transacciones) : '',
@@ -75,10 +77,12 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
     const unidades = Number(formulario.unidades);
     const transacciones = Number(formulario.transacciones);
     const importe = Number(formulario.importe);
-    if (!Number.isInteger(unidades) || unidades < 0
+    const camposCompletos = Object.values(formulario).every((valor) => String(valor).trim() !== '');
+    if (!camposCompletos
+      || !Number.isInteger(unidades) || unidades < 0
       || !Number.isInteger(transacciones) || transacciones < 0
       || !Number.isFinite(importe) || importe < 0) {
-      setMensaje({ tipo: 'error', texto: 'Ingresa cantidades enteras y un importe igual o mayor a cero.' });
+      setMensaje({ tipo: 'error', texto: 'Completa los tres campos con cantidades válidas e importes iguales o mayores a cero.' });
       return;
     }
     try {
@@ -100,6 +104,17 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
   };
 
   const iniciarPlanilla = async () => {
+    const pendiente = historial.find(
+      (fila) => fila.iniciada_en && !fila.cerrada_en
+    );
+    if (pendiente) {
+      setMensaje({
+        tipo: 'error',
+        texto: `Primero corrige y cierra la planilla pendiente del ${pendiente.fecha}.`,
+      });
+      return;
+    }
+
     try {
       setGuardando(true);
       const data = await planillaRepository.iniciarPlanillaVentas({
@@ -109,7 +124,6 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
       setFecha(fechaHoyBolivia());
       setIniciadaEn(data?.iniciada_en || new Date().toISOString());
       setCerradaEn(data?.cerrada_en || null);
-      setArchivadaEn(null);
       setMostrarPlanilla(true);
       setFormulario({ unidades: '', transacciones: '', importe: '' });
       setMensaje({ tipo: 'exito', texto: 'Planilla de ventas iniciada.' });
@@ -125,10 +139,12 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
     const unidades = Number(formulario.unidades);
     const transacciones = Number(formulario.transacciones);
     const importe = Number(formulario.importe);
-    if (!Number.isInteger(unidades) || unidades < 0
+    const camposCompletos = Object.values(formulario).every((valor) => String(valor).trim() !== '');
+    if (!camposCompletos
+      || !Number.isInteger(unidades) || unidades < 0
       || !Number.isInteger(transacciones) || transacciones < 0
       || !Number.isFinite(importe) || importe < 0) {
-      setMensaje({ tipo: 'error', texto: 'Completa los datos antes de cerrar la venta del día.' });
+      setMensaje({ tipo: 'error', texto: 'Completa los tres campos antes de cerrar la venta del día.' });
       return;
     }
     try {
@@ -171,52 +187,18 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
     }
   };
 
-  const archivarPlanilla = async () => {
+  const cambiarArchivoPersonal = async (fila, archivar) => {
     try {
       setGuardando(true);
-      await planillaRepository.archivarPlanillaVentas({
-        sucursalId,
-        fecha,
+      const clave = clavePlanilla(fila.fecha);
+      if (archivar) await archivoPersonal.archivar(clave);
+      else await archivoPersonal.restaurar(clave);
+      setMensaje({
+        tipo: 'exito',
+        texto: archivar ? 'Planilla oculta solo para tu cuenta.' : 'Planilla restaurada en tu vista.',
       });
-      setArchivadaEn(new Date().toISOString());
-      setBandejaHistorial('archivados');
-      setMensaje({ tipo: 'exito', texto: 'Planilla archivada.' });
-      await cargar();
     } catch (error) {
-      setMensaje({ tipo: 'error', texto: error.message || 'No se pudo archivar la planilla.' });
-    } finally {
-      setGuardando(false);
-    }
-  };
-
-  const restaurarPlanilla = async (fila) => {
-    try {
-      setGuardando(true);
-      await planillaRepository.restaurarPlanillaVentas({
-        sucursalId,
-        fecha: fila.fecha,
-      });
-      setMensaje({ tipo: 'exito', texto: 'Planilla restaurada.' });
-      await cargar();
-    } catch (error) {
-      setMensaje({ tipo: 'error', texto: error.message || 'No se pudo restaurar la planilla.' });
-    } finally {
-      setGuardando(false);
-    }
-  };
-
-  const eliminarPlanilla = async (fila) => {
-    if (!window.confirm(`¿Eliminar definitivamente la venta del ${fila.fecha}? Esta acción no se puede deshacer.`)) return;
-    try {
-      setGuardando(true);
-      await planillaRepository.eliminarPlanillaVentasSucursal({
-        sucursalId,
-        fecha: fila.fecha,
-      });
-      setMensaje({ tipo: 'exito', texto: 'Planilla archivada eliminada definitivamente.' });
-      await cargar();
-    } catch (error) {
-      setMensaje({ tipo: 'error', texto: error.message || 'No se pudo eliminar la planilla.' });
+      setMensaje({ tipo: 'error', texto: error.message || 'No se pudo actualizar tu archivo personal.' });
     } finally {
       setGuardando(false);
     }
@@ -229,8 +211,7 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
     setFormulario({ unidades: '', transacciones: '', importe: '' });
     setIniciadaEn(null);
     setCerradaEn(null);
-    setArchivadaEn(null);
-    setMostrarPlanilla(false);
+    setMostrarPlanilla(true);
     setBandejaHistorial('activos');
     setMensaje(null);
   };
@@ -248,7 +229,6 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
       const registroActual = actual || fila;
       setIniciadaEn(registroActual.iniciada_en || null);
       setCerradaEn(registroActual.cerrada_en || null);
-      setArchivadaEn(registroActual.archivada_en || null);
       setMostrarPlanilla(true);
       setFormulario({
         unidades: String(registroActual.unidades ?? 0),
@@ -268,6 +248,9 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
     : 'border-gray-300 bg-gray-50 text-gray-900';
   const muted = darkMode ? 'text-slate-400' : 'text-gray-500';
   const fechaEsHoy = fecha === fechaHoyBolivia();
+  const planillaPendiente = historial
+    .filter((fila) => fila.iniciada_en && !fila.cerrada_en)
+    .sort((a, b) => a.fecha.localeCompare(b.fecha))[0] || null;
 
   return (
     <div className="space-y-4">
@@ -284,8 +267,8 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
             type="button"
             onClick={cerrarVistaPlanilla}
             className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border transition ${darkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-gray-300 text-gray-600 hover:bg-gray-100'}`}
-            title="Cerrar vista y volver a hoy"
-            aria-label="Cerrar vista y volver a hoy"
+            title="Volver a la planilla de hoy"
+            aria-label="Volver a la planilla de hoy"
           >
             <X size={18} />
           </button>
@@ -307,7 +290,7 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
             </div>
           </div>
         )}
-        {mostrarPlanilla && fechaEsHoy && !iniciadaEn && (
+        {mostrarPlanilla && fechaEsHoy && !iniciadaEn && !planillaPendiente && (
           <div className={`mt-4 rounded-xl border border-dashed p-4 ${darkMode ? 'border-slate-700' : 'border-gray-300'}`}>
             <p className={`mb-3 text-sm ${muted}`}>
               La planilla no ha sido iniciada. Al iniciar se registran automáticamente esta sucursal, la fecha y la hora.
@@ -323,10 +306,37 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
             </button>
           </div>
         )}
+        {mostrarPlanilla && fechaEsHoy && !iniciadaEn && planillaPendiente && (
+          <div className={`mt-4 rounded-xl border border-amber-500/40 p-4 ${darkMode ? 'bg-amber-950/20' : 'bg-amber-50'}`}>
+            <p className="flex items-center gap-2 text-sm font-bold text-amber-600">
+              <AlertCircle size={16} />
+              Hay una planilla sin cerrar del {planillaPendiente.fecha}.
+            </p>
+            <p className={`mt-1 text-xs ${muted}`}>
+              Corrige sus datos y ciérrala antes de iniciar una nueva planilla.
+            </p>
+            <button
+              type="button"
+              disabled={guardando || cargando}
+              onClick={() => abrirFilaHistorial(planillaPendiente)}
+              className="mt-3 inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            >
+              Corregir y cerrar planilla pendiente
+            </button>
+          </div>
+        )}
         {mostrarPlanilla && fechaEsHoy && iniciadaEn && !cerradaEn && (
           <div className={`mt-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold ${cerradaEn ? 'border-slate-500 text-slate-500' : 'border-emerald-500/40 text-emerald-600'}`}>
             <CheckCircle size={14} />
             Planilla iniciada: {new Date(iniciadaEn).toLocaleString('es-BO')}
+          </div>
+        )}
+        {mostrarPlanilla && !fechaEsHoy && iniciadaEn && !cerradaEn && (
+          <div className={`mt-4 rounded-xl border border-amber-500/40 p-4 ${darkMode ? 'bg-amber-950/20' : 'bg-amber-50'}`}>
+            <p className="flex items-center gap-2 text-sm font-bold text-amber-600">
+              <AlertCircle size={16} />
+              Esta planilla quedó abierta y debe cerrarse antes de iniciar otra.
+            </p>
           </div>
         )}
         {mostrarPlanilla && fechaEsHoy && cerradaEn && (
@@ -348,14 +358,19 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
                 {guardando ? <Loader2 size={16} className="animate-spin" /> : <Unlock size={16} />}
                 Abrir planilla
               </button>
-              <button type="button" disabled={guardando || Boolean(archivadaEn)} onClick={archivarPlanilla} className="inline-flex items-center gap-2 rounded-lg border border-slate-400 px-4 py-2 text-sm font-bold text-slate-600 disabled:opacity-50">
+              <button
+                type="button"
+                disabled={guardando}
+                onClick={() => cambiarArchivoPersonal({ fecha }, !archivoPersonal.ids.has(clavePlanilla(fecha)))}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-400 px-4 py-2 text-sm font-bold text-slate-600 disabled:opacity-50"
+              >
                 <Archive size={16} />
-                {archivadaEn ? 'Planilla archivada' : 'Archivar planilla'}
+                {archivoPersonal.ids.has(clavePlanilla(fecha)) ? 'Restaurar para mí' : 'Ocultar para mí'}
               </button>
             </div>
           </div>
         )}
-        {mostrarPlanilla && fechaEsHoy && iniciadaEn && !cerradaEn && <form onSubmit={submit} className="mt-4 grid gap-3 md:grid-cols-4">
+        {mostrarPlanilla && iniciadaEn && !cerradaEn && <form onSubmit={submit} className="mt-4 grid gap-3 md:grid-cols-4">
           <label className={`text-xs font-bold ${muted}`}>
             Fecha
             <input type="date" value={fecha} readOnly className={`mt-1 w-full rounded-lg border px-3 py-2 ${input}`} />
@@ -396,14 +411,14 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
             onClick={() => setBandejaHistorial('activos')}
             className={`rounded-lg border px-3 py-2 text-xs font-bold ${bandejaHistorial === 'activos' ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-inherit text-slate-500'}`}
           >
-            Planillas activas ({historial.filter((fila) => !fila.archivada_en).length})
+            Mi bandeja ({historial.filter((fila) => !archivoPersonal.ids.has(clavePlanilla(fila.fecha))).length})
           </button>
           <button
             type="button"
-            onClick={() => setBandejaHistorial('archivados')}
-            className={`rounded-lg border px-3 py-2 text-xs font-bold ${bandejaHistorial === 'archivados' ? 'border-slate-600 bg-slate-600 text-white' : 'border-inherit text-slate-500'}`}
+            onClick={() => setBandejaHistorial('personales')}
+            className={`rounded-lg border px-3 py-2 text-xs font-bold ${bandejaHistorial === 'personales' ? 'border-amber-500 bg-amber-500 text-white' : 'border-inherit text-slate-500'}`}
           >
-            <span className="inline-flex items-center gap-1.5"><Archive size={13} /> Archivados ({historial.filter((fila) => fila.archivada_en).length})</span>
+            Mi papelera ({historial.filter((fila) => archivoPersonal.ids.has(clavePlanilla(fila.fecha))).length})
           </button>
         </div>
         <div className="overflow-x-auto">
@@ -412,7 +427,9 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
               <tr><th className="px-3 py-2 text-left">Fecha</th><th className="px-3 py-2 text-right">Vendidas</th><th className="px-3 py-2 text-right">Transacciones</th><th className="px-3 py-2 text-right">Importe Bs</th><th className="px-3 py-2 text-right">Acción</th></tr>
             </thead>
             <tbody>
-              {historial.filter((fila) => bandejaHistorial === 'archivados' ? Boolean(fila.archivada_en) : !fila.archivada_en).map((fila) => (
+              {historial.filter((fila) => bandejaHistorial === 'personales'
+                  ? archivoPersonal.ids.has(clavePlanilla(fila.fecha))
+                  : !archivoPersonal.ids.has(clavePlanilla(fila.fecha))).map((fila) => (
                 <tr key={fila.fecha} className={`border-t ${darkMode ? 'border-slate-800' : 'border-gray-200'}`}>
                   <td className="px-3 py-2">{fila.fecha}</td>
                   <td className="px-3 py-2 text-right font-bold">{fila.unidades}</td>
@@ -420,35 +437,20 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
                   <td className="px-3 py-2 text-right font-bold">Bs {Number(fila.importe_bs).toLocaleString('es-BO')}</td>
                   <td className="px-3 py-2 text-right">
                     <div className="flex justify-end gap-2">
-                      {bandejaHistorial === 'archivados' ? (
-                        <>
-                          <button type="button" onClick={() => restaurarPlanilla(fila)} disabled={guardando} className="rounded-lg border border-slate-400 px-3 py-1.5 text-xs font-bold text-slate-600 disabled:opacity-50">Restaurar</button>
-                          <button type="button" onClick={() => eliminarPlanilla(fila)} disabled={guardando} className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 px-3 py-1.5 text-xs font-bold text-red-600 disabled:opacity-50">
-                            <Trash2 size={13} /> Eliminar
-                          </button>
-                        </>
+                      {bandejaHistorial === 'personales' ? (
+                        <button type="button" onClick={() => cambiarArchivoPersonal(fila, false)} disabled={guardando} className="rounded-lg border border-emerald-500/40 px-3 py-1.5 text-xs font-bold text-emerald-700 disabled:opacity-50">
+                          Restaurar de mi papelera
+                        </button>
                       ) : (
                         <>
                           <button type="button" onClick={() => abrirFilaHistorial(fila)} disabled={guardando} className="rounded-lg border border-amber-500/40 px-3 py-1.5 text-xs font-bold text-amber-600 disabled:opacity-50">Abrir</button>
                           <button
                             type="button"
-                            onClick={async () => {
-                              try {
-                                setGuardando(true);
-                                await planillaRepository.archivarPlanillaVentas({ sucursalId, fecha: fila.fecha });
-                                setMensaje({ tipo: 'exito', texto: 'Planilla archivada.' });
-                                await cargar();
-                              } catch (error) {
-                                setMensaje({ tipo: 'error', texto: error.message || 'No se pudo archivar la planilla.' });
-                              } finally {
-                                setGuardando(false);
-                              }
-                            }}
-                            disabled={guardando || !fila.cerrada_en || Boolean(fila.archivada_en)}
-                            title={fila.cerrada_en ? 'Archivar planilla cerrada' : 'Primero debe cerrarse la planilla del día'}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-400/50 px-3 py-1.5 text-xs font-bold text-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={() => cambiarArchivoPersonal(fila, true)}
+                            disabled={guardando}
+                            className="rounded-lg border border-slate-400/50 px-3 py-1.5 text-xs font-bold text-slate-600 disabled:opacity-50"
                           >
-                            <Archive size={13} /> Archivar
+                            Mover a mi papelera
                           </button>
                         </>
                       )}
@@ -456,13 +458,16 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
                   </td>
                 </tr>
               ))}
-              {!historial.filter((fila) => bandejaHistorial === 'archivados' ? Boolean(fila.archivada_en) : !fila.archivada_en).length && !cargando && (
+              {!historial.filter((fila) => bandejaHistorial === 'personales'
+                  ? archivoPersonal.ids.has(clavePlanilla(fila.fecha))
+                  : !archivoPersonal.ids.has(clavePlanilla(fila.fecha))).length && !cargando && (
                 <tr><td colSpan="5" className={`px-3 py-6 text-center ${muted}`}>No hay planillas en esta bandeja.</td></tr>
               )}
             </tbody>
           </table>
         </div>
       </section>
+
     </div>
   );
 }

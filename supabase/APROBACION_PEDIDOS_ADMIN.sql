@@ -44,8 +44,7 @@ DECLARE
   v_cargado BOOLEAN;
 BEGIN
   IF v_rol = 'administrador' THEN
-    -- El administrador solo aprueba pedidos pendientes. No cambia el
-    -- estado a nada mas y no cancela: cancelar es cosa de la sucursal.
+    -- El administrador solo aprueba pedidos pendientes. No cancela pedidos.
     IF NEW.estado IS DISTINCT FROM OLD.estado
        AND NOT (OLD.estado = 'PENDIENTE' AND NEW.estado = 'APROBADO') THEN
       RAISE EXCEPTION 'El administrador solo puede aprobar pedidos pendientes';
@@ -81,10 +80,15 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  IF NEW.estado = 'CANCELADO' AND v_rol = 'sucursal' THEN
-    -- La sucursal solo puede cancelar mientras el pedido sigue pendiente.
+  IF NEW.estado = 'CANCELADO' AND v_rol = 'dueno' THEN
     IF OLD.estado <> 'PENDIENTE' THEN
-      RAISE EXCEPTION 'La sucursal solo puede cancelar el pedido mientras esta pendiente';
+      RAISE EXCEPTION 'Solo se pueden cancelar pedidos pendientes.';
+    END IF;
+    IF OLD.sucursal_id IS NULL
+       OR NOT public.get_user_es_dueno()
+       OR NOT (OLD.sucursal_id = ANY(public.get_user_sucursales_dueno())) THEN
+      RAISE EXCEPTION 'Solo puedes cancelar pedidos de tus sucursales asignadas.'
+        USING ERRCODE = '42501';
     END IF;
     RETURN NEW;
   END IF;

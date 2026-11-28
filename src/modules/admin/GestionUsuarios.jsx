@@ -5,6 +5,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { usuariosRepository } from '../../repositories/usuariosRepository';
 import { authRepository } from '../../repositories/AuthRepository';
 import { duenosRepository } from '../../repositories/duenosRepository';
+import ModalConfirmar from '../../components/ModalConfirmar';
 import {
   LogOut, Users, Sun, Moon, Plus, Pencil, Trash2, KeyRound, X,
   Search, ArrowLeft, CheckCircle, AlertCircle, ShieldCheck, Store, UserCog, Loader2, Route, Crown,
@@ -16,6 +17,7 @@ const ROL_COLOR = {
   operador_planta: 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20',
   despachador: 'bg-blue-500/10 text-blue-500 border-blue-500/20',
   sucursal: 'bg-purple-500/10 text-purple-500 border-purple-500/20',
+  rosticero: 'bg-orange-500/10 text-orange-500 border-orange-500/20',
   dueno: 'bg-rose-500/10 text-rose-500 border-rose-500/20',
 };
 
@@ -24,6 +26,7 @@ const ROL_LABEL = {
   operador_planta: 'Operador Planta',
   despachador: 'Despachador',
   sucursal: 'Sucursal',
+  rosticero: 'Rosticero',
   dueno: 'Dueño',
 };
 
@@ -83,6 +86,8 @@ export default function GestionUsuarios() {
   const [editandoId, setEditandoId] = useState(null);
   const [nuevaPassword, setNuevaPassword] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const [confirmar, setConfirmar] = useState(null);
+  const [procesandoConfirm, setProcesandoConfirm] = useState(false);
   const esSuperadministrador = perfil?.roles?.nombre === 'superadministrador';
 
   const card = darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-gray-200';
@@ -142,7 +147,8 @@ export default function GestionUsuarios() {
   }, [esSuperadministrador]);
 
   const rolActual = roles.find((r) => String(r.id) === String(form.rol_id))?.nombre || '';
-  const esRolSucursal = rolActual === 'sucursal';
+  const esRolConSucursal = ['sucursal', 'rosticero'].includes(rolActual);
+  const esRolRosticero = rolActual === 'rosticero';
   const esRolDueno = rolActual === 'dueno';
   const rutasDisponibles = [...new Set(sucursales.map((s) => s.sector).filter(Boolean))].sort();
   const sucursalesDeRuta = form.ruta
@@ -200,8 +206,13 @@ export default function GestionUsuarios() {
     e.preventDefault();
     setMensaje(null);
 
-    if (rolActual === 'sucursal' && !form.ruta) {
+    if (esRolConSucursal && !form.ruta) {
       setMensaje({ tipo: 'error', texto: 'Selecciona la ruta a la que pertenece el usuario' });
+      return;
+    }
+
+    if (esRolRosticero && !form.nombre_sucursal.trim()) {
+      setMensaje({ tipo: 'error', texto: 'Selecciona la sucursal del rosticero' });
       return;
     }
 
@@ -209,7 +220,7 @@ export default function GestionUsuarios() {
 
     try {
       // La sucursal puede no existir: si es nueva, se crea sola en esa ruta
-      const sucursal = esRolSucursal && form.ruta
+      const sucursal = esRolConSucursal && form.ruta
         ? await usuariosRepository.resolverSucursal(form.nombre_sucursal, form.ruta)
         : null;
 
@@ -289,15 +300,33 @@ export default function GestionUsuarios() {
     }
   };
 
-  const handleEliminar = async (u) => {
-    const confirmado = window.confirm(
-      `¿Eliminar a "${u.nombre_completo}"?\n\nEsta acción quitará su acceso al sistema de forma permanente.`
-    );
-    if (!confirmado) return;
+  const ejecutarDesactivarUsuario = async (u) => {
+    setProcesandoConfirm(true);
+    setMensaje(null);
+    try {
+      await usuariosRepository.cambiarEstadoUsuario(u.usuario_id, false);
+      setConfirmar(null);
+      setMensaje({
+        tipo: 'exito',
+        texto: `"${u.nombre_completo}" quedó desactivado. Ya no puede entrar, y sus pedidos y firmas quedan intactos.`,
+      });
+      cargarDatos(true);
+    } catch (errDesact) {
+      setMensaje({
+        tipo: 'error',
+        texto: errDesact.message || 'No se pudo desactivar',
+      });
+    } finally {
+      setProcesandoConfirm(false);
+    }
+  };
 
+  const ejecutarEliminarUsuario = async (u) => {
+    setProcesandoConfirm(true);
     setMensaje(null);
     try {
       await usuariosRepository.eliminarUsuario(u.usuario_id);
+      setConfirmar(null);
       setMensaje({ tipo: 'exito', texto: `Usuario "${u.nombre_completo}" eliminado` });
       cargarDatos(true);
     } catch (err) {
@@ -306,47 +335,41 @@ export default function GestionUsuarios() {
       // operaciones registradas rompería la trazabilidad, así que
       // en ese caso se ofrece desactivar, que es lo correcto.
       if (err.tiene_historial) {
-        const desactivar = window.confirm(
-          `${err.message}\n\n¿Desactivarlo ahora? Podés reactivarlo después.`
-        );
-
-        if (desactivar) {
-          setMensaje(null);
-          try {
-            await usuariosRepository.cambiarEstadoUsuario(u.usuario_id, false);
-            setMensaje({
-              tipo: 'exito',
-              texto: `"${u.nombre_completo}" quedó desactivado. Ya no puede entrar, y sus pedidos y firmas quedan intactos.`,
-            });
-            cargarDatos(true);
-          } catch (errDesact) {
-            setMensaje({
-              tipo: 'error',
-              texto: errDesact.message || 'No se pudo desactivar',
-            });
-          }
-        }
+        setConfirmar({
+          titulo: 'No se puede eliminar al usuario',
+          mensaje: `${err.message} ¿Desactivarlo ahora? Podés reactivarlo después.`,
+          labelConfirmar: 'Desactivar usuario',
+          variante: 'warning',
+          onConfirmar: () => ejecutarDesactivarUsuario(u),
+        });
         return;
       }
 
+      setConfirmar(null);
       setMensaje({ tipo: 'error', texto: err.message || 'Error al eliminar' });
+    } finally {
+      setProcesandoConfirm(false);
     }
+  };
+
+  const handleEliminar = (u) => {
+    setConfirmar({
+      titulo: `Eliminar a "${u.nombre_completo}"`,
+      mensaje: 'Esta acción quitará su acceso al sistema de forma permanente.',
+      labelConfirmar: 'Eliminar usuario',
+      variante: 'danger',
+      onConfirmar: () => ejecutarEliminarUsuario(u),
+    });
   };
 
   // Desactivar o reactivar sin pasar por el borrado. Un usuario
   // desactivado conserva su historial y no puede iniciar sesión.
-  const handleCambiarEstado = async (u) => {
-    const activar = u.activo === false;
-    const confirmado = window.confirm(
-      activar
-        ? `¿Reactivar a "${u.nombre_completo}"? Va a poder volver a entrar al sistema.`
-        : `¿Desactivar a "${u.nombre_completo}"?\n\nVa a dejar de poder entrar, pero sus pedidos, despachos y firmas quedan como estaban.`
-    );
-    if (!confirmado) return;
-
+  const ejecutarCambiarEstado = async (u, activar) => {
+    setProcesandoConfirm(true);
     setMensaje(null);
     try {
       await usuariosRepository.cambiarEstadoUsuario(u.usuario_id, activar);
+      setConfirmar(null);
       setMensaje({
         tipo: 'exito',
         texto: activar
@@ -355,11 +378,29 @@ export default function GestionUsuarios() {
       });
       cargarDatos(true);
     } catch (err) {
+      setConfirmar(null);
       setMensaje({
         tipo: 'error',
         texto: err.message || 'No se pudo cambiar el estado',
       });
+    } finally {
+      setProcesandoConfirm(false);
     }
+  };
+
+  const handleCambiarEstado = (u) => {
+    const activar = u.activo === false;
+    setConfirmar({
+      titulo: activar
+        ? `Reactivar a "${u.nombre_completo}"`
+        : `Desactivar a "${u.nombre_completo}"`,
+      mensaje: activar
+        ? 'Va a poder volver a entrar al sistema.'
+        : 'Va a dejar de poder entrar, pero sus pedidos, despachos y firmas quedan como estaban.',
+      labelConfirmar: activar ? 'Reactivar usuario' : 'Desactivar usuario',
+      variante: activar ? 'warning' : 'danger',
+      onConfirmar: () => ejecutarCambiarEstado(u, activar),
+    });
   };
 
   return (
@@ -772,7 +813,7 @@ export default function GestionUsuarios() {
                   </div>
                 )}
 
-                {esRolSucursal && (
+                {esRolConSucursal && (
                   <div>
                     <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 flex items-center gap-1.5 ${label}`}>
                       <Route size={14} className="text-purple-500 shrink-0" /> Ruta *
@@ -803,14 +844,14 @@ export default function GestionUsuarios() {
 
                 <div>
                   <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
-                    Sucursal {esRolSucursal && form.ruta ? `de la ruta ${form.ruta}` : ''}
+                    Sucursal {esRolConSucursal && form.ruta ? `de la ruta ${form.ruta}` : ''}{esRolRosticero ? ' *' : ''}
                   </label>
                   <input
                     type="text"
                     list="lista-sucursales"
                     value={form.nombre_sucursal}
                     onChange={(e) => setForm({ ...form, nombre_sucursal: e.target.value })}
-                    placeholder={esRolSucursal && form.ruta ? 'Escribe o elige una sucursal...' : 'Sin asignar'}
+                    placeholder={esRolConSucursal && form.ruta ? 'Escribe o elige una sucursal...' : 'Sin asignar'}
                     className={`w-full px-4 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 transition ${input}`}
                   />
                   <datalist id="lista-sucursales">
@@ -819,7 +860,7 @@ export default function GestionUsuarios() {
                     ))}
                   </datalist>
                   <p className={`mt-1.5 text-[11px] ${muted}`}>
-                    {esRolSucursal && !form.ruta ? (
+                    {esRolConSucursal && !form.ruta ? (
                       <span className="text-amber-500">Elige primero la ruta para ver las sucursales.</span>
                     ) : (
                       'Si escribes una sucursal que no existe, se creará automáticamente en esa ruta.'
@@ -839,6 +880,12 @@ export default function GestionUsuarios() {
           </div>
         </div>
       )}
+
+      <ModalConfirmar
+        config={confirmar}
+        onCerrar={() => { if (!procesandoConfirm) setConfirmar(null); }}
+        cargando={procesandoConfirm}
+      />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { proveedoresRepository } from '../../repositories/proveedoresRepository';
+import ModalConfirmar from '../../components/ModalConfirmar';
 import {
   ArrowLeft, CheckCircle, CircleOff, Loader2, Pencil, Plus, Search, Trash2, Truck, X,
 } from 'lucide-react';
@@ -17,6 +18,8 @@ export default function GestionProveedores() {
   const [modal, setModal] = useState(null);
   const [nombre, setNombre] = useState('');
   const [editandoId, setEditandoId] = useState(null);
+  const [confirmar, setConfirmar] = useState(null);
+  const [procesandoConfirm, setProcesandoConfirm] = useState(false);
 
   const card = darkMode ? 'border-slate-800 bg-slate-900' : 'border-gray-200 bg-white';
   const input = darkMode
@@ -112,20 +115,37 @@ export default function GestionProveedores() {
     }
   };
 
-  const eliminar = async (proveedor) => {
-    if (!window.confirm(`¿Eliminar al proveedor "${proveedor.nombre}"? Esta acción no se puede deshacer.`)) return;
+  const ejecutarEliminar = async (proveedor) => {
+    setProcesandoConfirm(true);
     try {
       await proveedoresRepository.eliminar(proveedor.id);
+      setConfirmar(null);
       setMensaje({ tipo: 'ok', texto: `Proveedor "${proveedor.nombre}" eliminado.` });
       await cargar();
     } catch (error) {
+      setConfirmar(null);
+      const bloqueado = error.code === '23503'
+        || (error.message || '').includes('no se puede eliminar')
+        || (error.message || '').includes('foreign key constraint');
       setMensaje({
         tipo: 'error',
-        texto: error.code === '23503'
-          ? 'No se puede eliminar porque tiene compras o inventario asociado. Desactívalo para conservar el historial.'
+        texto: bloqueado
+          ? `${error.message || 'No se puede eliminar porque tiene movimientos asociados.'} Usá "Dar de baja" para que deje de aparecer sin perder el historial.`
           : error.message || 'No se pudo eliminar el proveedor.',
       });
+    } finally {
+      setProcesandoConfirm(false);
     }
+  };
+
+  const eliminar = (proveedor) => {
+    setConfirmar({
+      titulo: `Eliminar al proveedor "${proveedor.nombre}"`,
+      mensaje: 'Esta acción no se puede deshacer.',
+      labelConfirmar: 'Eliminar proveedor',
+      variante: 'danger',
+      onConfirmar: () => ejecutarEliminar(proveedor),
+    });
   };
 
   return (
@@ -255,6 +275,12 @@ export default function GestionProveedores() {
           </form>
         </div>
       )}
+
+      <ModalConfirmar
+        config={confirmar}
+        onCerrar={() => { if (!procesandoConfirm) setConfirmar(null); }}
+        cargando={procesandoConfirm}
+      />
     </main>
   );
 }

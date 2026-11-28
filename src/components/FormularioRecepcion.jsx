@@ -5,16 +5,6 @@ import FotosObservaciones from './FotosObservaciones';
 
 const TEMA_VACIO = {};
 
-/**
- * Formulario de recepción del pedido.
- *
- * Va dentro de la tarjeta del pedido (no en una ventana): la
- * sucursal marca "Recibir pedido" y el formulario aparece ahí
- * mismo, con las unidades, la foto, la firma y las observaciones.
- *
- * La foto y la firma son obligatorias porque la base las exige
- * para dar el pedido por recibido.
- */
 export default function FormularioRecepcion({
   pedido,
   form,
@@ -47,7 +37,7 @@ export default function FormularioRecepcion({
   return (
     <form
       onSubmit={onSubmit}
-      className={`mt-3 space-y-3 rounded-xl border p-3 ${
+      className={`space-y-3 rounded-xl border p-4 ${
         hayFaltantes
           ? 'border-amber-500/40 bg-amber-500/5'
           : 'border-emerald-500/30 bg-emerald-500/5'
@@ -55,7 +45,7 @@ export default function FormularioRecepcion({
     >
       <div className="flex items-start justify-between gap-2">
         <div>
-          <p className={`text-xs font-black ${strong}`}>Recibir pedido #{pedido.id}</p>
+          <p id="titulo-recepcion-pedido" className={`text-xs font-black ${strong}`}>Recibir pedido #{pedido.id}</p>
           <p className={`text-[11px] ${muted}`}>
             Pediste {pedido.unidades} unidades. Contá lo que llegó y firmá el comprobante.
           </p>
@@ -63,6 +53,7 @@ export default function FormularioRecepcion({
         <button
           type="button"
           onClick={onCancel}
+          disabled={enviando}
           className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold ${input}`}
         >
           Cerrar
@@ -131,23 +122,25 @@ export default function FormularioRecepcion({
         onCambio={(dataUrl) => onFirma(dataUrl)}
       />
 
-      <div>
-        <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${label}`}>
-          Observaciones al recibir {hayFaltantes ? '(requerido: hay faltantes)' : '(opcional)'}
-        </label>
-        <textarea
-          rows={2}
-          value={form.observaciones}
-          onChange={(e) => onForm({ ...form, observaciones: e.target.value })}
-          placeholder="Ej: todo bien / faltaban 5 unidades / llegó frío"
-          className={`w-full px-3 py-2 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
-        />
-        {faltaObservacion && (
-          <p className="mt-1 text-[11px] font-bold text-amber-500">
-            Hay faltantes: explicá acá qué faltó para poder confirmar.
-          </p>
-        )}
-      </div>
+      {hayFaltantes && (
+        <div>
+          <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${label}`}>
+            Detalle de las unidades faltantes *
+          </label>
+          <textarea
+            rows={2}
+            value={form.observaciones}
+            onChange={(e) => onForm({ ...form, observaciones: e.target.value })}
+            placeholder="Describe qué unidades o productos faltaron"
+            className={`w-full px-3 py-2 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
+          />
+          {faltaObservacion && (
+            <p className="mt-1 text-[11px] font-bold text-amber-500">
+              Explicá qué faltó para poder confirmar la recepción.
+            </p>
+          )}
+        </div>
+      )}
 
       <FotosObservaciones
         fotos={fotosExtra}

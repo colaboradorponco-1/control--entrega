@@ -13,13 +13,14 @@ DECLARE
   v_rol TEXT := public.get_user_rol();
   v_sucursal_id BIGINT;
   v_sucursal_usuario BIGINT;
+  v_cerrado_en TIMESTAMPTZ;
 BEGIN
   IF p_archivado IS NULL THEN
     RAISE EXCEPTION 'Indica si se archiva o restaura el inventario.';
   END IF;
 
-  SELECT i.sucursal_id
-    INTO v_sucursal_id
+  SELECT i.sucursal_id, i.cerrado_en
+    INTO v_sucursal_id, v_cerrado_en
     FROM public.inventario_sucursal i
    WHERE i.id = p_inventario_id
    FOR UPDATE;
@@ -35,6 +36,10 @@ BEGIN
 
   IF v_rol NOT IN ('administrador', 'superadministrador', 'sucursal') THEN
     RAISE EXCEPTION 'No tienes permiso para archivar inventarios.';
+  END IF;
+
+  IF p_archivado AND v_cerrado_en IS NULL THEN
+    RAISE EXCEPTION 'Solo puedes archivar una planilla que ya esté cerrada.';
   END IF;
 
   IF v_rol = 'sucursal' AND v_sucursal_usuario IS DISTINCT FROM v_sucursal_id THEN
