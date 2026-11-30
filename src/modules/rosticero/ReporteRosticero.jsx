@@ -84,8 +84,25 @@ export default function ReporteRosticero() {
     try {
       setCargando(true);
       setError(null);
+      const sucursalAsignada = Number(perfil?.sucursal_id);
+      if (puedeGestionarReportes && (!Number.isInteger(sucursalAsignada) || sucursalAsignada <= 0)) {
+        setSucursales([]);
+        setReportes([]);
+        setTotalReportes(0);
+        setError('Tu usuario rosticero no tiene una sucursal asignada. Contacta al administrador.');
+        return;
+      }
+
       // Cargar sucursales
-      const { data: sucData } = await supabase.from('sucursales').select('id, nombre, sector').order('nombre');
+      let sucursalesQuery = supabase
+        .from('sucursales')
+        .select('id, nombre, sector')
+        .order('nombre');
+      if (puedeGestionarReportes) {
+        sucursalesQuery = sucursalesQuery.eq('id', sucursalAsignada);
+      }
+      const { data: sucData, error: errorSucursales } = await sucursalesQuery;
+      if (errorSucursales) throw errorSucursales;
       setSucursales(sucData || []);
 
       let query = supabase
@@ -106,7 +123,11 @@ export default function ReporteRosticero() {
       }
       if (periodo.desde) query = query.gte('fecha', periodo.desde);
       if (periodo.hasta) query = query.lte('fecha', periodo.hasta);
-      if (sucursalFiltro !== 'todas') query = query.eq('sucursal_id', Number(sucursalFiltro));
+      if (puedeGestionarReportes) {
+        query = query.eq('sucursal_id', sucursalAsignada);
+      } else if (sucursalFiltro !== 'todas') {
+        query = query.eq('sucursal_id', Number(sucursalFiltro));
+      }
       const termino = normalizarBusqueda(busquedaAplicada);
       if (termino) {
         query = query.or(`cajero.ilike.%${termino}%,supervisor.ilike.%${termino}%,observaciones_detalle.ilike.%${termino}%`);
@@ -120,7 +141,7 @@ export default function ReporteRosticero() {
     } finally {
       setCargando(false);
     }
-  }, [archivoPersonal.cargando, archivoPersonal.ids, busquedaAplicada, pagina, periodo, sucursalFiltro, verArchivadosPersonales]);
+  }, [archivoPersonal.cargando, archivoPersonal.ids, busquedaAplicada, pagina, perfil, periodo, puedeGestionarReportes, sucursalFiltro, verArchivadosPersonales]);
 
   useEffect(() => { cargar(); }, [cargar]);
 
@@ -144,8 +165,16 @@ export default function ReporteRosticero() {
   };
 
   const abrirNuevoReporte = () => {
+    const sucursalAsignada = Number(perfil?.sucursal_id);
+    if (puedeGestionarReportes && (!Number.isInteger(sucursalAsignada) || sucursalAsignada <= 0)) {
+      setError('Tu usuario rosticero no tiene una sucursal asignada. Contacta al administrador.');
+      return;
+    }
     setReporteEnEdicion(null);
-    setForm(formularioInicialRosticero());
+    setForm({
+      ...formularioInicialRosticero(),
+      sucursal_id: puedeGestionarReportes ? String(sucursalAsignada) : '',
+    });
     setFirma(null);
     setError(null);
     setMostrarForm(true);
@@ -154,6 +183,10 @@ export default function ReporteRosticero() {
   const editarReporte = (reporte) => {
     if (!puedeGestionarReportes || reporte.creado_por !== usuario?.id) {
       setError('Solo puedes editar tus propios reportes activos.');
+      return;
+    }
+    if (Number(reporte.sucursal_id) !== Number(perfil?.sucursal_id)) {
+      setError('Solo puedes editar reportes de tu sucursal asignada.');
       return;
     }
 
@@ -186,6 +219,13 @@ export default function ReporteRosticero() {
     }
     if (!form.sucursal_id || !form.fecha) {
       setError('Selecciona sucursal y fecha.');
+      return;
+    }
+    if (
+      puedeGestionarReportes
+      && Number(form.sucursal_id) !== Number(perfil?.sucursal_id)
+    ) {
+      setError('Solo puedes registrar reportes para tu sucursal asignada.');
       return;
     }
     if ((Number(form.saldo_final_dia) || 0) > totalPollosHornear) {
@@ -431,17 +471,26 @@ export default function ReporteRosticero() {
               placeholder="Escribe para buscar..."
             />
           </label>
-          <label className={`text-xs font-semibold ${muted}`}>
-            Sucursal
-            <select
-              value={sucursalFiltro}
-              onChange={(evento) => { setSucursalFiltro(evento.target.value); setPagina(0); }}
-              className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm ${input}`}
-            >
-              <option value="todas">Todas las sucursales</option>
-              {sucursales.map((sucursal) => <option key={sucursal.id} value={sucursal.id}>{sucursal.nombre}</option>)}
-            </select>
-          </label>
+          {puedeGestionarReportes ? (
+            <div className={`text-xs font-semibold ${muted}`}>
+              Sucursal asignada
+              <p className={`mt-2 text-sm ${strong}`}>
+                {sucursales[0]?.nombre || 'Cargando sucursal...'}
+              </p>
+            </div>
+          ) : (
+            <label className={`text-xs font-semibold ${muted}`}>
+              Sucursal
+              <select
+                value={sucursalFiltro}
+                onChange={(evento) => { setSucursalFiltro(evento.target.value); setPagina(0); }}
+                className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm ${input}`}
+              >
+                <option value="todas">Todas las sucursales</option>
+                {sucursales.map((sucursal) => <option key={sucursal.id} value={sucursal.id}>{sucursal.nombre}</option>)}
+              </select>
+            </label>
+          )}
           <label className={`text-xs font-semibold ${muted}`}>
             Desde
             <input
@@ -499,7 +548,7 @@ export default function ReporteRosticero() {
                     required
                     value={form.sucursal_id}
                     onChange={(e) => setForm({ ...form, sucursal_id: e.target.value })}
-                    disabled={Boolean(reporteEnEdicion)}
+                    disabled={puedeGestionarReportes || Boolean(reporteEnEdicion)}
                     className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm normal-case ${input}`}
                   >
                     <option value="">Selecciona</option>

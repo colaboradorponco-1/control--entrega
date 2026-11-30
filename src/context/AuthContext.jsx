@@ -1,21 +1,40 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../config/supabaseClient';
-import { authRepository } from '../repositories/AuthRepository';
+import {
+  authRepository,
+  consumirLogoutSolicitado,
+  limpiarLogoutSolicitado,
+} from '../repositories/AuthRepository';
 
 const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
   const [usuario, setUsuario] = useState(null);
   const [perfil, setPerfil] = useState(null);
+  const [perfilError, setPerfilError] = useState(null);
   const [cargando, setCargando] = useState(true);
+  const [sesionExpirada, setSesionExpirada] = useState(false);
+  const usuarioAnterior = useRef(null);
 
   useEffect(() => {
- 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUsuario(session?.user ?? null);
-      if (!session?.user) {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const usuarioActual = session?.user ?? null;
+      const habiaSesion = Boolean(usuarioAnterior.current);
+      usuarioAnterior.current = usuarioActual;
+      setUsuario(usuarioActual);
+
+      if (usuarioActual) {
+        limpiarLogoutSolicitado();
+        setSesionExpirada(false);
+      } else {
         setPerfil(null);
+        setPerfilError(null);
         setCargando(false);
+
+        if (event === 'SIGNED_OUT') {
+          const cierreManual = consumirLogoutSolicitado();
+          setSesionExpirada(habiaSesion && !cierreManual);
+        }
       }
     });
 
@@ -30,6 +49,7 @@ export const AuthProvider = ({ children }) => {
     if (!usuarioId) return null;
     const perfilData = await authRepository.obtenerPerfilUsuario(usuarioId);
     setPerfil(perfilData);
+    setPerfilError(null);
     return perfilData;
   }, [usuarioId]);
 
@@ -41,6 +61,7 @@ export const AuthProvider = ({ children }) => {
 
     let activa = true;
     setPerfil(null);
+    setPerfilError(null);
     setCargando(true);
 
     authRepository
@@ -50,7 +71,10 @@ export const AuthProvider = ({ children }) => {
       })
       .catch((err) => {
         console.error('Error al obtener perfil:', err);
-        if (activa) setPerfil(null);
+        if (activa) {
+          setPerfil(null);
+          setPerfilError(err.message || 'No se pudo cargar el perfil.');
+        }
       })
       .finally(() => {
         if (activa) setCargando(false);
@@ -60,8 +84,8 @@ export const AuthProvider = ({ children }) => {
   }, [usuarioId]);
 
   const valor = useMemo(
-    () => ({ usuario, perfil, cargando, recargarPerfil }),
-    [usuario, perfil, cargando, recargarPerfil]
+    () => ({ usuario, perfil, perfilError, cargando, sesionExpirada, recargarPerfil }),
+    [usuario, perfil, perfilError, cargando, sesionExpirada, recargarPerfil]
   );
 
   return (

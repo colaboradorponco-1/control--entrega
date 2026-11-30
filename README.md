@@ -8,6 +8,16 @@ Aplicación React + Vite + Supabase para gestionar pedidos de pollo, despacho, r
 2. Copia `.env.example` como `.env` y configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`.
 3. Ejecuta `npm run dev`.
 
+## Seguridad de contraseñas
+
+Supabase Auth almacena las contraseñas de forma segura; la aplicación no debe hashearlas manualmente ni guardarlas en los perfiles. Las contraseñas nuevas deben tener al menos 8 caracteres e incluir una mayúscula, una minúscula y un número. La misma regla se valida al crear o restablecer usuarios desde la función administrativa.
+
+`supabase/config.toml` configura esta política para Supabase local. En el proyecto alojado, configura también **Authentication → Settings → Password** con mínimo 8 caracteres y requisitos de mayúscula, minúscula y número; el archivo local no cambia automáticamente la configuración alojada.
+
+## Instalar la aplicación
+
+La aplicación se puede instalar como PWA desde el navegador en celular o computadora. En producción, el sitio debe publicarse con HTTPS. En iPhone/iPad se instala desde Safari con **Compartir → Añadir a pantalla de inicio**; en Android y escritorio, usa la opción **Instalar aplicación** del navegador. La instalación no habilita el uso sin conexión: las funciones que consultan Supabase requieren internet.
+
 Comprobaciones disponibles:
 
 - `npm run lint`

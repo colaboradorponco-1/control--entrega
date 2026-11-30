@@ -58,7 +58,7 @@ const ETIQUETA_ESTADO_PRODUCTO = {
   TIBIO: 'Fresco, pero tibio',
   EMBALAJE: 'Embalaje dañado o húmedo',
   DETERIORO: 'Presenta deterioro',
-  OTRO: 'Otro',
+  OTRO: 'Problema reportado',
 };
 
 // Columnas disponibles para ordenar

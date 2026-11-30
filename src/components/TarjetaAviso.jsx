@@ -12,7 +12,7 @@ export const ETIQUETA_ESTADO_PRODUCTO = {
   TIBIO: 'Fresco pero tibio',
   EMBALAJE: 'Embalaje dañado o húmedo',
   DETERIORO: 'Presenta deterioro',
-  OTRO: 'Otro',
+  OTRO: 'Problema reportado',
 };
 
 const TIPOS = {
@@ -335,7 +335,9 @@ const descargarReciboPdf = async (aviso, urls) => {
 export default function TarjetaAviso({
   aviso,
   urls = URLs_VACIAS,
+  miniaturas = URLs_VACIAS,
   erroresUrl = ERRORES_VACIOS,
+  erroresMiniatura = ERRORES_VACIOS,
   theme = TEMA_VACIO,
   onAbrir,
   onVerFoto,
@@ -353,6 +355,7 @@ export default function TarjetaAviso({
   const [errorAccion, setErrorAccion] = useState('');
   const [confirmar, setConfirmar] = useState(null);
   const [procesandoConfirm, setProcesandoConfirm] = useState(false);
+  const [miniaturasFallidas, setMiniaturasFallidas] = useState({});
   const {
     borde = 'border-gray-200',
     texto = 'text-gray-900',
@@ -637,6 +640,7 @@ export default function TarjetaAviso({
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
             {evidenciasUnicas.map(({ ruta, etiqueta }) => {
               const url = urls[ruta];
+              const miniatura = miniaturas[ruta];
               const falla = erroresUrl[ruta];
               return (
                 <div key={ruta} className={`flex items-center gap-2 rounded-lg border p-2 ${borde}`}>
@@ -648,8 +652,22 @@ export default function TarjetaAviso({
                     title={url ? `Visualizar ${etiqueta}` : `No se pudo abrir ${etiqueta}`}
                     aria-label={`Visualizar ${etiqueta}`}
                   >
-                    {url ? (
-                      <img src={url} alt={etiqueta} className="h-full w-full object-cover" />
+                    {miniatura && !miniaturasFallidas[ruta] ? (
+                      <img
+                        src={miniatura}
+                        alt={etiqueta}
+                        loading="lazy"
+                        decoding="async"
+                        onError={() => setMiniaturasFallidas((actuales) => ({
+                          ...actuales,
+                          [ruta]: true,
+                        }))}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : erroresMiniatura[ruta] || miniaturasFallidas[ruta] ? (
+                      <span className="flex h-full w-full items-center justify-center" title="Miniatura no disponible; puedes abrir el original">
+                        <ImageIcon size={16} className="text-amber-500" />
+                      </span>
                     ) : falla === 'no-permiso' ? (
                       <span className="flex h-full w-full items-center justify-center" title="Sin permiso">
                         <AlertTriangle size={16} className="text-amber-500" />

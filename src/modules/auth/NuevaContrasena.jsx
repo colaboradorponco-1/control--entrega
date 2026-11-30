@@ -3,9 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { supabase } from '../../config/supabaseClient';
 import { authRepository } from '../../repositories/AuthRepository';
+import {
+  MENSAJE_POLITICA_PASSWORD,
+  PASSWORD_MINIMO,
+  passwordCumplePolitica,
+} from '../../utils/passwordPolicy';
 import { Lock, Sun, Moon, AlertCircle, CheckCircle, Eye, EyeOff, ShieldCheck } from 'lucide-react';
-
-const MINIMO = 6;
 
 export default function NuevaContrasena() {
   const { darkMode, toggleTheme } = useTheme();
@@ -37,8 +40,8 @@ export default function NuevaContrasena() {
     e.preventDefault();
     setError(null);
 
-    if (password.length < MINIMO) {
-      setError(`La contraseña necesita al menos ${MINIMO} caracteres.`);
+    if (!passwordCumplePolitica(password)) {
+      setError(MENSAJE_POLITICA_PASSWORD);
       return;
     }
     if (password !== repetir) {
@@ -47,13 +50,18 @@ export default function NuevaContrasena() {
     }
 
     setCargando(true);
+    let passwordActualizada = false;
     try {
       await authRepository.actualizarPassword(password);
+      passwordActualizada = true;
+      await authRepository.logout();
       setListo(true);
-      // Por seguridad se cierra la sesion: que entre de nuevo con la nueva.
-      setTimeout(() => navigate('/login'), 2500);
     } catch (err) {
-      setError(err.message || 'No se pudo guardar la contraseña. Pedí un enlace nuevo.');
+      setError(
+        passwordActualizada
+          ? 'La contraseña se actualizó, pero no se pudo cerrar la sesión. Intentá de nuevo o volvé al acceso.'
+          : err.message || 'No se pudo guardar la contraseña. Pedí un enlace nuevo.'
+      );
     } finally {
       setCargando(false);
     }
@@ -100,7 +108,14 @@ export default function NuevaContrasena() {
               <CheckCircle size={20} className="shrink-0 mt-0.5" />
               <div>
                 <p className="font-bold">Contraseña guardada.</p>
-                <p className="mt-2">Te llevamos al acceso para que entrants con la nueva.</p>
+                <p className="mt-2">Tu contraseña quedó actualizada. Ahora puedes volver al acceso e iniciar sesión con ella.</p>
+                <button
+                  type="button"
+                  onClick={() => navigate('/login', { replace: true })}
+                  className="mt-4 w-full rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 px-4 py-3 text-sm font-bold uppercase tracking-wide text-white shadow-lg shadow-amber-500/25 transition hover:from-amber-600 hover:to-orange-700"
+                >
+                  Volver al acceso
+                </button>
               </div>
             </div>
           </div>
@@ -130,10 +145,11 @@ export default function NuevaContrasena() {
                   <input
                     type={verPassword ? 'text' : 'password'}
                     required
+                    minLength={PASSWORD_MINIMO}
                     autoComplete="new-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Mínimo 6 caracteres"
+                    placeholder="Mínimo 8 caracteres"
                     className={clasesInput}
                   />
                   <button
@@ -145,6 +161,9 @@ export default function NuevaContrasena() {
                     {verPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                   </button>
                 </div>
+                <p className={`mt-1.5 text-xs ${darkMode ? 'text-slate-400' : 'text-gray-500'}`}>
+                  {MENSAJE_POLITICA_PASSWORD}
+                </p>
               </div>
 
               <div>

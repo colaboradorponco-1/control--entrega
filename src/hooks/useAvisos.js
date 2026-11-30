@@ -13,21 +13,32 @@ const rutasDeEvidencia = (aviso) => [
   aviso.firma_url,
 ].filter(Boolean);
 
+const rutasDeImagen = (aviso) => [
+  ...(aviso.fotos_observaciones || []),
+  ...(aviso.fotos_extra || []),
+  aviso.foto_url,
+  aviso.firma_url,
+].filter(Boolean);
+
+const MAX_ENLACES_POR_LOTE = 8;
+
 /**
  * Avisos del administrador.
  *
- * Los carga, escucha los que llegan en vivo por realtime y pide
- * los enlaces con caducidad de las evidencias (el bucket es privado).
+ * Los carga y escucha los que llegan en vivo por realtime. Las vistas
+ * pueden aplazar los enlaces temporales de evidencias hasta necesitarlos.
  * Lo usan la campana del panel y la bandeja completa.
  */
-export function useAvisos() {
+export function useAvisos({ cargarEvidencias = true } = {}) {
   const { usuario } = useAuth();
   const [avisos, setAvisos] = useState([]);
   const [urls, setUrls] = useState({});
+  const [miniaturas, setMiniaturas] = useState({});
   // Evidencias que no se pudieron abrir (permisos del bucket o
   // archivo que ya no existe). Se guardan para poder avisarle a la
   // persona en vez de dejar un spinner girando para siempre.
   const [erroresUrl, setErroresUrl] = useState({});
+  const [erroresMiniatura, setErroresMiniatura] = useState({});
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const rutasFirmadasProcesadas = useRef('');
@@ -86,10 +97,17 @@ export function useAvisos() {
 
   // Las evidencias viven en un bucket privado: pedir enlaces temporales.
   useEffect(() => {
+    if (!cargarEvidencias) {
+      rutasFirmadasProcesadas.current = '';
+      return undefined;
+    }
+
     const rutas = [...new Set(avisos.flatMap(rutasDeEvidencia))];
     if (rutas.length === 0) {
       setUrls({});
+      setMiniaturas({});
       setErroresUrl({});
+      setErroresMiniatura({});
       rutasFirmadasProcesadas.current = '';
       return undefined;
     }
@@ -99,45 +117,119 @@ export function useAvisos() {
 
     let vivo = true;
     (async () => {
-      const pares = await Promise.all(
-        rutas.map(async (ruta) => {
-          try {
-            const url = /^https?:\/\//i.test(ruta) ? ruta : await evidenciasRepository.url(ruta);
-            return [ruta, { url }];
-          } catch (fallo) {
-            // No se lo come: la tarjeta le avisa a la persona que la
-            // evidencia no se pudo abrir y por que.
-            const mensaje = String(fallo?.message || '').toLowerCase();
-            const sinPermiso = /denied|not authorized|permission|row-level|política|policy/i.test(mensaje);
-            const noExiste = /nosuchkey|object not found|no such (key|object)|404/.test(mensaje)
-              || fallo?.statusCode === '404'
-              || fallo?.status === 404
-              || fallo?.code === 'NoSuchKey';
-            return [ruta, {
-              error: noExiste
-                ? 'no-existe'
-                : sinPermiso
-                  ? 'no-permiso'
-                  : 'no-se-pudo-abrir',
-            }];
-          }
-        })
-      );
-      if (!vivo) return;
-      const nuevasUrls = {};
-      const nuevosErrores = {};
-      pares.forEach(([ruta, resultado]) => {
-        if (resultado.url) nuevasUrls[ruta] = resultado.url;
-        if (resultado.error) nuevosErrores[ruta] = resultado.error;
-      });
-      setUrls(nuevasUrls);
-      setErroresUrl(nuevosErrores);
+      const rutasVigentes = new Set(rutas);
+      setUrls((actuales) => Object.fromEntries(
+        Object.entries(actuales).filter(([ruta]) => rutasVigentes.has(ruta))
+      ));
+      setErroresUrl((actuales) => Object.fromEntries(
+        Object.entries(actuales).filter(([ruta]) => rutasVigentes.has(ruta))
+      ));
+      setMiniaturas((actuales) => Object.fromEntries(
+        Object.entries(actuales).filter(([ruta]) => rutasVigentes.has(ruta))
+      ));
+      setErroresMiniatura((actuales) => Object.fromEntries(
+        Object.entries(actuales).filter(([ruta]) => rutasVigentes.has(ruta))
+      ));
+      const rutasImagen = new Set(avisos.flatMap(rutasDeImagen));
+
+      const cargarLote = async (inicio) => {
+        const lote = rutas.slice(inicio, inicio + MAX_ENLACES_POR_LOTE);
+        const pares = await Promise.all(
+          lote.map(async (ruta) => {
+            try {
+              const esExterna = /^https?:\/\//i.test(ruta);
+              const esImagen = rutasImagen.has(ruta);
+              const [url, miniatura] = await Promise.all([
+                esExterna ? Promise.resolve(ruta) : evidenciasRepository.url(ruta),
+                esImagen
+                  ? esExterna
+                    ? Promise.resolve({ miniaturaUrl: ruta })
+                    : evidenciasRepository.miniaturaUrl(ruta)
+                      .then((miniaturaUrl) => ({ miniaturaUrl }))
+                      .catch(() => ({ errorMiniatura: true }))
+                  : Promise.resolve({}),
+              ]);
+              return [ruta, {
+                url,
+                miniatura: miniatura?.miniaturaUrl,
+                errorMiniatura: miniatura?.errorMiniatura,
+              }];
+            } catch (fallo) {
+              let falloActual = fallo;
+              if (rutasImagen.has(ruta)) {
+                try {
+                  const url = /^https?:\/\//i.test(ruta)
+                    ? ruta
+                    : await evidenciasRepository.url(ruta);
+                  return [ruta, { url, errorMiniatura: true }];
+                } catch (errorOriginal) {
+                  falloActual = errorOriginal;
+                }
+              }
+              // No se lo come: la tarjeta le avisa a la persona que la
+              // evidencia no se pudo abrir y por que.
+              const mensaje = String(falloActual?.message || '').toLowerCase();
+              const sinPermiso = /denied|not authorized|permission|row-level|política|policy/i.test(mensaje);
+              const noExiste = /nosuchkey|object not found|no such (key|object)|404/.test(mensaje)
+                || falloActual?.statusCode === '404'
+                || falloActual?.status === 404
+                || falloActual?.code === 'NoSuchKey';
+              return [ruta, {
+                error: noExiste
+                  ? 'no-existe'
+                  : sinPermiso
+                    ? 'no-permiso'
+                    : 'no-se-pudo-abrir',
+              }];
+            }
+          })
+        );
+        if (!vivo) return;
+
+        const nuevasUrls = {};
+        const nuevasMiniaturas = {};
+        const nuevosErrores = {};
+        const nuevosErroresMiniatura = {};
+        pares.forEach(([ruta, resultado]) => {
+          if (resultado.url) nuevasUrls[ruta] = resultado.url;
+          if (resultado.miniatura) nuevasMiniaturas[ruta] = resultado.miniatura;
+          if (resultado.error) nuevosErrores[ruta] = resultado.error;
+          if (resultado.errorMiniatura) nuevosErroresMiniatura[ruta] = true;
+        });
+
+        setUrls((actuales) => {
+          const siguientes = { ...actuales, ...nuevasUrls };
+          Object.keys(nuevosErrores).forEach((ruta) => delete siguientes[ruta]);
+          return siguientes;
+        });
+        setMiniaturas((actuales) => {
+          const siguientes = { ...actuales, ...nuevasMiniaturas };
+          Object.keys(nuevosErroresMiniatura).forEach((ruta) => delete siguientes[ruta]);
+          return siguientes;
+        });
+        setErroresMiniatura((actuales) => {
+          const siguientes = { ...actuales, ...nuevosErroresMiniatura };
+          Object.keys(nuevasMiniaturas).forEach((ruta) => delete siguientes[ruta]);
+          return siguientes;
+        });
+        setErroresUrl((actuales) => {
+          const siguientes = { ...actuales, ...nuevosErrores };
+          Object.keys(nuevasUrls).forEach((ruta) => delete siguientes[ruta]);
+          return siguientes;
+        });
+
+        if (inicio + MAX_ENLACES_POR_LOTE < rutas.length) {
+          await cargarLote(inicio + MAX_ENLACES_POR_LOTE);
+        }
+      };
+
+      cargarLote(0);
     })();
 
     return () => {
       vivo = false;
     };
-  }, [avisos]);
+  }, [avisos, cargarEvidencias]);
 
   const marcarLeida = useCallback(async (aviso) => {
     try {
@@ -209,7 +301,9 @@ export function useAvisos() {
   return {
     avisos,
     urls,
+    miniaturas,
     erroresUrl,
+    erroresMiniatura,
     cargando,
     error,
     cargar,

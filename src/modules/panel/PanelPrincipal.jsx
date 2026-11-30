@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { authRepository } from '../../repositories/AuthRepository';
 import AvatarUsuario from '../../components/AvatarUsuario';
+import InstalarAplicacion from '../../components/InstalarAplicacion';
 import EditarPerfil from '../perfil/EditarPerfil';
 import {
   AlertTriangle, ArrowRight, Bell, Boxes, Crown, FileSpreadsheet, FileText, History, LayoutDashboard,
@@ -139,7 +140,8 @@ export default function PanelPrincipal() {
               <p className={`mt-1 text-sm ${muted}`}>Bienvenido, {perfil?.nombre_completo || 'usuario'}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <InstalarAplicacion darkMode={darkMode} />
             <button
               type="button"
               onClick={() => setEditandoPerfil(true)}

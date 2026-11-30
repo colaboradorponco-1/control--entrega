@@ -41,7 +41,6 @@ export default function InventarioDiarioSucursal({ sucursalId, nombreSucursal, d
   const [pollosCrudos, setPollosCrudos] = useState('');
   const [ingresoUnidades, setIngresoUnidades] = useState('');
   const [ingresoManualGuardado, setIngresoManualGuardado] = useState(0);
-  const [observacionesProducto, setObservacionesProducto] = useState('');
   const [horaCorte, setHoraCorte] = useState(horaActual());
   const [observaciones, setObservaciones] = useState('');
   const [filtroDesde, setFiltroDesde] = useState('');
@@ -97,7 +96,6 @@ export default function InventarioDiarioSucursal({ sucursalId, nombreSucursal, d
           ? String(actual.data.pollos_crudos_contados ?? (actual.data.cerrado_en ? actual.data.pollos_crudos : ''))
           : '');
         setObservaciones(actual.data?.observaciones || '');
-        setObservacionesProducto(actual.data?.observaciones_producto || '');
         const ajusteGuardado = normalizarIngresoManual(actual.data?.pollos_ingreso_manual);
         setIngresoManualGuardado(ajusteGuardado);
         setIngresoUnidades(String(ajusteGuardado));
@@ -204,7 +202,6 @@ export default function InventarioDiarioSucursal({ sucursalId, nombreSucursal, d
       setInventario(fila);
       setPollosCrudos(String(fila?.pollos_crudos_contados ?? (fila?.cerrado_en ? fila.pollos_crudos : '')));
       setObservaciones(fila?.observaciones || '');
-      setObservacionesProducto(fila?.observaciones_producto || '');
       const ajusteGuardado = Number(fila?.pollos_ingreso_manual) || 0;
       setIngresoManualGuardado(ajusteGuardado);
       setIngresoUnidades(String(ajusteGuardado));
@@ -237,13 +234,13 @@ export default function InventarioDiarioSucursal({ sucursalId, nombreSucursal, d
           p_inventario_id: inventario.id,
           p_pollos_crudos: crudos,
           p_ingreso_manual: ingresoManualNuevo,
-          p_observaciones_producto: observacionesProducto.trim() || null,
+          p_observaciones_producto: inventario.observaciones_producto || null,
           p_observaciones: observaciones.trim() || null,
         })
         : await supabase.rpc('guardar_conteo_inventario_crudo_sucursal', {
           p_pollos_crudos: crudos,
           p_ingreso_manual: ingresoManualNuevo,
-          p_observaciones_producto: observacionesProducto.trim() || null,
+          p_observaciones_producto: inventario.observaciones_producto || null,
           p_cerrar: cerrar,
           p_observaciones: observaciones.trim() || null,
         });
@@ -255,7 +252,6 @@ export default function InventarioDiarioSucursal({ sucursalId, nombreSucursal, d
       setIngresoManualGuardado(ajusteGuardado);
       setIngresoUnidades(String(ajusteGuardado));
       setObservaciones(fila?.observaciones || '');
-      setObservacionesProducto(fila?.observaciones_producto || '');
       setMensaje({
         tipo: 'exito',
         texto: cerrar
@@ -284,7 +280,6 @@ export default function InventarioDiarioSucursal({ sucursalId, nombreSucursal, d
           : String(inventario.pollos_crudos_contados),
       );
       setObservaciones(inventario.observaciones || '');
-      setObservacionesProducto(inventario.observaciones_producto || '');
       const ajusteGuardado = Number(inventario.pollos_ingreso_manual) || 0;
       setIngresoManualGuardado(ajusteGuardado);
       setIngresoUnidades(String(ajusteGuardado));
@@ -316,7 +311,6 @@ export default function InventarioDiarioSucursal({ sucursalId, nombreSucursal, d
       setIngresoManualGuardado(ajusteGuardado);
       setIngresoUnidades(String(ajusteGuardado));
       setObservaciones(data.observaciones || '');
-      setObservacionesProducto(data.observaciones_producto || '');
       setHoraCorte(data.hora_corte ? String(data.hora_corte).slice(0, 5) : horaActual());
       setMostrarPlanilla(true);
     } catch (error) {
@@ -361,7 +355,7 @@ export default function InventarioDiarioSucursal({ sucursalId, nombreSucursal, d
     if (!inventario) return;
     const conteoExportado = pollosCrudos === '' ? '' : contado;
     const filas = [
-      ['Fecha', 'Hora de corte', 'Producto', 'Unidad', 'Saldo inicial', 'Ingreso manual', 'Disponible teórico', 'Conteo físico', 'Diferencia (conteo - disponible)', 'Observaciones'],
+      ['Fecha', 'Hora de corte', 'Producto', 'Unidad', 'Saldo inicial', 'Ingreso manual', 'Disponible teórico', 'Conteo físico', 'Diferencia (conteo - disponible)', 'Observaciones generales'],
       [
         fecha,
         horaVisible,
@@ -372,11 +366,9 @@ export default function InventarioDiarioSucursal({ sucursalId, nombreSucursal, d
         disponibleParaConteo,
         conteoExportado,
         conteoExportado === '' ? '' : Number(conteoExportado) - disponibleParaConteo,
-        inventario.observaciones_producto || '',
+        inventario.observaciones || '',
       ],
     ];
-    filas[0].push('Observaciones generales');
-    filas[1].push(inventario.observaciones || '');
     const contenido = filas.map((fila) => fila.map((celda) => `"${String(celda).replaceAll('"', '""')}"`).join(',')).join('\r\n');
     const enlace = document.createElement('a');
     enlace.href = URL.createObjectURL(new Blob([`\uFEFF${contenido}`], { type: 'text/csv;charset=utf-8' }));
@@ -624,18 +616,6 @@ export default function InventarioDiarioSucursal({ sucursalId, nombreSucursal, d
               </p>
             </div>
 
-            <div className={`min-w-0 rounded-xl border p-4 ${darkMode ? 'border-slate-700 bg-slate-900/50' : 'border-gray-200 bg-white/70'}`}>
-              <label htmlFor="observaciones-pollo-crudo" className={`text-xs font-bold uppercase tracking-wide ${muted}`}>Observaciones del pollo</label>
-              <input
-                id="observaciones-pollo-crudo"
-                value={observacionesProducto}
-                onChange={(event) => setObservacionesProducto(event.target.value)}
-                disabled={!puedeEditarConteo}
-                maxLength={300}
-                placeholder="Anota una observación"
-                className={`mt-2 w-full min-w-0 rounded-lg border px-3 py-2 text-sm disabled:opacity-60 ${input}`}
-              />
-            </div>
           </div>
 
           <div className="flex flex-wrap items-end justify-between gap-3 border-t border-inherit p-4">

@@ -11,6 +11,16 @@ const reply = (data, status) =>
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   })
 
+const passwordCumplePolitica = (password) =>
+  typeof password === 'string' &&
+  password.length >= 8 &&
+  /\p{Ll}/u.test(password) &&
+  /\p{Lu}/u.test(password) &&
+  /\p{N}/u.test(password)
+
+const esRolSuperadmin = (nombre: string | null | undefined) =>
+  nombre === 'superadmin' || nombre === 'superadministrador'
+
 // Cuenta cuantos pedidos creo y cuantos despachos recibio el
 // usuario. Esos dos son los que tienen ON DELETE RESTRICT contra
 // auth.users, o sea los que impiden borrarlo.
@@ -60,7 +70,7 @@ Deno.serve(async (req) => {
     const admin = createClient(url, serviceKey)
     const { data: perfil, error: errorPerfil } = await admin
       .from('perfiles_usuario')
-      .select('id, rol_id')
+      .select('id, rol_id, activo')
       .eq('usuario_id', authData.user.id)
       .maybeSingle()
 
@@ -69,6 +79,9 @@ Deno.serve(async (req) => {
     }
     if (!perfil?.rol_id) {
       return reply({ error: 'No se encontró el rol del usuario autenticado' }, 403)
+    }
+    if (perfil.activo === false) {
+      return reply({ error: 'Tu cuenta está desactivada. Contacta al administrador.' }, 403)
     }
 
     const { data: rol, error: errorRol } = await admin
@@ -80,12 +93,12 @@ Deno.serve(async (req) => {
     if (errorRol) {
       return reply({ error: 'No se pudo verificar el rol: ' + errorRol.message }, 400)
     }
-    if (!rol || !['administrador', 'superadmin'].includes(rol.nombre)) {
+    if (!rol || (rol.nombre !== 'administrador' && !esRolSuperadmin(rol.nombre))) {
       return reply({ error: 'Solo un administrador o superadmin puede gestionar usuarios' }, 403)
     }
 
     const body = await req.json()
-    const esSuperadmin = rol.nombre === 'superadmin'
+    const esSuperadmin = esRolSuperadmin(rol.nombre)
     const accionesSobreUsuario = ['actualizar_correo', 'eliminar', 'desactivar', 'reactivar', 'resetear']
 
     if (accionesSobreUsuario.includes(body.accion) && body.id) {
@@ -100,7 +113,7 @@ Deno.serve(async (req) => {
       }
       const rolObjetivo = usuarioObjetivo?.roles?.nombre
       if (!rolObjetivo) return reply({ error: 'No se encontró el rol del usuario' }, 404)
-      if (rolObjetivo === 'superadmin') {
+      if (esRolSuperadmin(rolObjetivo)) {
         return reply({ error: 'La cuenta única de superadmin no se puede gestionar desde Usuarios' }, 403)
       }
 
@@ -111,8 +124,8 @@ Deno.serve(async (req) => {
         }
       } else {
         const objetivoPermitido = esSuperadmin
-          ? rolObjetivo !== 'superadmin'
-          : !['administrador', 'superadmin'].includes(rolObjetivo)
+          ? !esRolSuperadmin(rolObjetivo)
+          : rolObjetivo !== 'administrador' && !esRolSuperadmin(rolObjetivo)
         if (!objetivoPermitido) {
           return reply({ error: 'No tienes permiso para gestionar una cuenta con ese rol' }, 403)
         }
@@ -132,8 +145,8 @@ Deno.serve(async (req) => {
         (perfiles || [])
           .filter((item) => (
             esSuperadmin
-              ? item.roles.nombre !== 'superadmin'
-              : !['administrador', 'superadmin'].includes(item.roles.nombre)
+              ? !esRolSuperadmin(item.roles.nombre)
+              : item.roles.nombre !== 'administrador' && !esRolSuperadmin(item.roles.nombre)
           ))
           .map((item) => item.usuario_id)
       )
@@ -190,8 +203,10 @@ Deno.serve(async (req) => {
       if (!body.rol_id) {
         return reply({ error: 'Selecciona un rol para el usuario' }, 400)
       }
-      if (body.password.length < 6) {
-        return reply({ error: 'La contrasena debe tener al menos 6 caracteres' }, 400)
+      if (!passwordCumplePolitica(body.password)) {
+        return reply({
+          error: 'La contrasena debe tener al menos 8 caracteres, una mayuscula, una minuscula y un numero',
+        }, 400)
       }
       const { data: rol, error: errorRol } = await admin
         .from('roles')
@@ -202,8 +217,8 @@ Deno.serve(async (req) => {
       if (errorRol) return reply({ error: 'No se pudo verificar el rol: ' + errorRol.message }, 400)
       if (!rol) return reply({ error: 'El rol seleccionado no existe' }, 400)
       const rolPermitido = esSuperadmin
-        ? rol.nombre !== 'superadmin'
-        : !['administrador', 'superadmin'].includes(rol.nombre)
+        ? !esRolSuperadmin(rol.nombre)
+        : rol.nombre !== 'administrador' && !esRolSuperadmin(rol.nombre)
       if (!rolPermitido) {
         return reply({ error: 'No tienes permiso para crear una cuenta con ese rol' }, 403)
       }
@@ -357,8 +372,10 @@ Deno.serve(async (req) => {
 
     if (body.accion === 'resetear') {
       if (!body.id || !body.password) return reply({ error: 'Falta id o contrasena' }, 400)
-      if (body.password.length < 6) {
-        return reply({ error: 'La contrasena debe tener al menos 6 caracteres' }, 400)
+      if (!passwordCumplePolitica(body.password)) {
+        return reply({
+          error: 'La contrasena debe tener al menos 8 caracteres, una mayuscula, una minuscula y un numero',
+        }, 400)
       }
 
       const { error: errUp } = await admin.auth.admin.updateUserById(body.id, {
