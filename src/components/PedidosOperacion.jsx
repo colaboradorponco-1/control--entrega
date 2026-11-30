@@ -886,7 +886,7 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
                   </div>
                 </div>
                 <p className={`mt-3 text-xs ${muted}`}>
-                  Se reservan pedidos en preparación, listos y en camino, hasta que la sucursal confirme la recepción.
+                  Se reservan pedidos en preparación y listos. Los pedidos en camino ya fueron descontados del inventario al despacharse.
                 </p>
               </>
             ) : (
