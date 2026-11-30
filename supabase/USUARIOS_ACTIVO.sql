@@ -41,15 +41,12 @@ ALTER TABLE public.perfiles_usuario
 --  varios lugares. Esta vista no hace falta, pero deja el
 --  patron a mano si hay que agregarla.
 --
---  Nota: NO se agrego ninguna politica nueva. Las politicas
---  existentes (perfiles_read, perfiles_update, perfiles_admin)
---  no miran la columna activo, asi que un usuario desactivado
---  conserva su sesion hasta que el token vence. El bloqueo real
---  del ingreso esta en el login (Login.jsx). Ver la nota de
---  seguridad del final.
+--  Este archivo solo agrega la columna y bloquea nuevos ingresos
+--  desde Login.jsx. Para bloquear tambien las sesiones existentes
+--  en RLS, ejecutar despues SEGURIDAD_CUENTAS_INACTIVAS.sql.
 
 COMMENT ON COLUMN public.perfiles_usuario.activo IS
-  'FALSE = usuario desactivado. No puede iniciar seson, pero sus operaciones quedan registradas.';
+  'FALSE = usuario desactivado. No puede iniciar sesion; sus operaciones quedan registradas.';
 
 
 -- ------------------------------------------------------------

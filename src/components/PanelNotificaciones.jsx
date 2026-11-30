@@ -42,10 +42,13 @@ export default function PanelNotificaciones({
   const { darkMode } = useTheme();
   const { perfil } = useAuth();
   const navigate = useNavigate();
-  const { avisos, urls, erroresUrl, cargando, error, marcarLeida, marcarTodas } = useAvisos();
   const [abierto, setAbierto] = useState(false);
   const [panelTop, setPanelTop] = useState(null);
+  const [miniaturasFallidas, setMiniaturasFallidas] = useState({});
   const contenedorRef = useRef(null);
+  const { avisos, urls, miniaturas, erroresUrl, cargando, error, marcarLeida, marcarTodas } = useAvisos({
+    cargarEvidencias: abierto,
+  });
 
   // Cierra el panel al hacer click afuera.
   useEffect(() => {
@@ -277,13 +280,19 @@ export default function PanelNotificaciones({
                       {fotosDelAviso(aviso).length === 1 ? '' : 's'}
                     </span>
                     {fotosDelAviso(aviso).map((ruta) => {
-                      const url = urls[ruta];
-                      if (url) {
+                      const miniatura = miniaturas[ruta];
+                      if (miniatura && !miniaturasFallidas[ruta]) {
                         return (
                           <img
                             key={ruta}
-                            src={url}
+                            src={miniatura}
                             alt="Foto del reporte"
+                            loading="lazy"
+                            decoding="async"
+                            onError={() => setMiniaturasFallidas((actuales) => ({
+                              ...actuales,
+                              [ruta]: true,
+                            }))}
                             className={`h-9 w-9 rounded-lg object-cover border ${borde}`}
                           />
                         );
@@ -295,7 +304,9 @@ export default function PanelNotificaciones({
                           key={ruta}
                           title={erroresUrl[ruta] === 'no-permiso'
                             ? 'No tenes permiso para ver esta evidencia'
-                            : 'No se pudo abrir la evidencia'}
+                            : erroresUrl[ruta]
+                              ? 'No se pudo abrir la evidencia'
+                              : 'Miniatura no disponible'}
                           className={`flex h-9 w-9 items-center justify-center rounded-lg border ${borde}`}
                         >
                           <ImageIcon size={12} className="text-amber-500" />

@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { authRepository } from '../../repositories/AuthRepository';
+import InstalarAplicacion from '../../components/InstalarAplicacion';
 import {
   LogIn, Lock, Mail, AlertCircle, Sun, Moon,
   Eye, EyeOff, KeyRound, ShieldAlert,
@@ -333,6 +334,9 @@ export default function Login() {
             <KeyRound size={16} />
             ¿Olvidaste tu contraseña?
           </button>
+          <div className="mt-4">
+            <InstalarAplicacion darkMode={darkMode} />
+          </div>
         </div>
       </div>
     </div>

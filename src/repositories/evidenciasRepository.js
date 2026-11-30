@@ -6,6 +6,7 @@ import { supabase } from '../config/supabaseClient';
  */
 const BUCKET = 'evidencias';
 const URLS_FIRMADAS = new Map();
+const MINIATURAS_FIRMADAS = new Map();
 const VIDA_URL_FIRMADA_MS = 14 * 60 * 1000;
 
 // la firma viene del canvas como dataURL y hay que volverla archivo
@@ -110,6 +111,35 @@ export const evidenciasRepository = {
       throw error;
     }
     URLS_FIRMADAS.set(ruta, {
+      url: data.signedUrl,
+      expiraEn: Date.now() + VIDA_URL_FIRMADA_MS,
+    });
+    return data.signedUrl;
+  },
+
+  async miniaturaUrl(ruta) {
+    if (!ruta) return null;
+    const cacheada = MINIATURAS_FIRMADAS.get(ruta);
+    if (cacheada && cacheada.expiraEn > Date.now()) {
+      if (cacheada.error) throw cacheada.error;
+      return cacheada.url;
+    }
+
+    const { data, error } = await supabase.storage
+      .from(BUCKET)
+      .createSignedUrl(ruta, 900, {
+        transform: { width: 160, height: 160, resize: 'contain', quality: 55 },
+      });
+    if (error) {
+      MINIATURAS_FIRMADAS.set(ruta, {
+        url: null,
+        expiraEn: Date.now() + VIDA_URL_FIRMADA_MS,
+        error,
+      });
+      throw error;
+    }
+
+    MINIATURAS_FIRMADAS.set(ruta, {
       url: data.signedUrl,
       expiraEn: Date.now() + VIDA_URL_FIRMADA_MS,
     });

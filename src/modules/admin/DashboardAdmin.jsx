@@ -9,7 +9,7 @@ import { pedidosRepository } from '../../repositories/pedidosRepository';
 import { sucursalesRepository } from '../../repositories/sucursalesRepository';
 import { exportarAExcel, exportarAPDF } from '../../utils/exportUtils';
 import { stockCrudoActualSucursal } from '../../utils/inventarioSucursal';
-import { ArrowLeft, LogOut, ShieldCheck, TrendingUp, Package, Truck, DollarSign, RefreshCw, FileSpreadsheet, FileText, Sun, Moon, Users, MapPin, Crown, Route, ShoppingCart, AlertCircle, Search, Clock, Table, Boxes, Download, Eye, Loader2, Printer, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, LogOut, ShieldCheck, TrendingUp, Package, Truck, DollarSign, RefreshCw, FileSpreadsheet, FileText, Sun, Moon, Users, MapPin, Crown, Route, ShoppingCart, AlertCircle, Search, Clock, Table, Boxes, Download, Eye, Loader2, Printer, X } from 'lucide-react';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
 import GraficoTorta from '../../components/GraficoTorta';
 
@@ -20,6 +20,7 @@ const ETAPAS_TIEMPO = [
   { desde: 'LISTO', hasta: 'RECOGIDO', label: 'Despacho' },
   { desde: 'RECOGIDO', hasta: 'ENTREGADO', label: 'Entrega' },
 ];
+const LIMITE_APROBACION_MS = 24 * 60 * 60 * 1000;
 
 const fechaHoyBolivia = () => {
   const partes = new Intl.DateTimeFormat('en-CA', {
@@ -182,6 +183,7 @@ export default function DashboardAdmin() {
   const [busquedaDespacho, setBusquedaDespacho] = useState('');
   const [pedidosTiempos, setPedidosTiempos] = useState([]);
   const [cargandoTiempos, setCargandoTiempos] = useState(true);
+  const [ahora, setAhora] = useState(0);
   const [hoy] = useState(fechaHoyBolivia);
   const [tipoPeriodo, setTipoPeriodo] = useState('mes');
   const [dia, setDia] = useState(hoy);
@@ -196,6 +198,14 @@ export default function DashboardAdmin() {
   const [mesTarjetas, setMesTarjetas] = useState(hoy.slice(0, 7));
   const [añoTarjetas, setAñoTarjetas] = useState(hoy.slice(0, 4));
   const [sucursalFiltro, setSucursalFiltro] = useState('TODAS');
+  const [mostrarTodasSucursales, setMostrarTodasSucursales] = useState(false);
+
+  useEffect(() => {
+    const actualizarAhora = () => setAhora(Date.now());
+    actualizarAhora();
+    const intervalo = window.setInterval(actualizarAhora, 60_000);
+    return () => window.clearInterval(intervalo);
+  }, []);
   const [errorSucursales, setErrorSucursales] = useState('');
   const [errorInventariosSucursales, setErrorInventariosSucursales] = useState('');
   const [despachoAbierto, setDespachoAbierto] = useState(null);
@@ -463,6 +473,9 @@ export default function DashboardAdmin() {
       stockCrudo: inventarioSucursal ? stockCrudoActualSucursal(inventarioSucursal) : null,
     };
   }), [sucursalesVisibles, despachosPeriodo, inventariosSucursales]);
+  const sucursalesMostradas = mostrarTodasSucursales
+    ? resumenPorSucursal
+    : resumenPorSucursal.slice(0, 4);
 
   const pedidosTiemposFiltrados = useMemo(() => pedidosTiempos.filter((pedido) => {
     const fechaPedido = pedido.fecha || pedido.creado_en?.slice(0, 10) || '';
@@ -494,12 +507,12 @@ export default function DashboardAdmin() {
       .sort((a, b) => b.kilos - a.kilos);
   }, [recepcionesFiltradas]);
 
-  // Tiempos por etapa: para cada pedido se mide cuanto tardo entre un
-  // estado y el siguiente usando su historial. Luego se promedia por
-  // etapa. La etapa mas lenta marca el cuello de botella.
+  // Tiempos por etapa: se mide el tiempo entre estados y se promedia.
+  // Aprobación, además, solo se marca atrasada cuando un pedido supera 24 h.
   const tiemposPorEtapa = useMemo(() => {
     const acumulado = ETAPAS_TIEMPO.map((etapa) => ({ ...etapa, muestras: [], promedio: 0 }));
     const porEtapa = Object.fromEntries(acumulado.map((e) => [e.label, e]));
+    let aprobacionesFueraDePlazo = 0;
 
     for (const pedido of pedidosTiemposFiltrados) {
       const eventos = [...(pedido.historial_estado || [])].sort(
@@ -509,6 +522,17 @@ export default function DashboardAdmin() {
         const ev = eventos.find((e) => e.estado === estado);
         return ev ? new Date(ev.cambiado_en).getTime() : null;
       };
+      const inicioAprobacion = fechaDe('PENDIENTE');
+      const finAprobacion = fechaDe('APROBADO');
+      const duracionAprobacion = inicioAprobacion == null
+        ? null
+        : finAprobacion != null
+          ? finAprobacion - inicioAprobacion
+          : pedido.estado === 'PENDIENTE'
+            ? ahora - inicioAprobacion
+            : null;
+      if (duracionAprobacion > LIMITE_APROBACION_MS) aprobacionesFueraDePlazo += 1;
+
       for (const etapa of ETAPAS_TIEMPO) {
         const inicio = fechaDe(etapa.desde);
         const fin = fechaDe(etapa.hasta);
@@ -536,8 +560,9 @@ export default function DashboardAdmin() {
       etapas: resultado,
       maxHoras,
       cuelloBotella: resultado.find((r) => r.muestras > 0 && r.horas === maxHoras) || null,
+      aprobacionesFueraDePlazo,
     };
-  }, [pedidosTiemposFiltrados]);
+  }, [pedidosTiemposFiltrados, ahora]);
 
   const formatearHoras = (horas) => {
     if (!horas) return '—';
@@ -820,8 +845,9 @@ export default function DashboardAdmin() {
         ) : errorSucursales ? (
           <p role="alert" className="py-4 text-center text-sm text-rose-500">{errorSucursales}</p>
         ) : resumenPorSucursal.length > 0 ? (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-            {resumenPorSucursal.map((sucursal) => (
+          <>
+            <div id="resumen-sucursales-grid" className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+              {sucursalesMostradas.map((sucursal) => (
               <article
                 key={sucursal.id}
                 className={`min-w-0 rounded-xl border p-3 shadow-sm transition duration-200 ease-out hover:-translate-y-1 hover:shadow-lg ${darkMode ? 'border-slate-700/70 bg-slate-900 shadow-black/10 hover:border-slate-600' : 'border-gray-200 bg-white shadow-gray-900/5 hover:border-amber-300'}`}
@@ -859,8 +885,25 @@ export default function DashboardAdmin() {
                   </div>
                 </div>
               </article>
-            ))}
-          </div>
+              ))}
+            </div>
+            {resumenPorSucursal.length > 4 && (
+              <button
+                type="button"
+                aria-expanded={mostrarTodasSucursales}
+                aria-controls="resumen-sucursales-grid"
+                onClick={() => setMostrarTodasSucursales((mostrar) => !mostrar)}
+                className={`mt-4 inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition ${
+                  darkMode
+                    ? 'border-slate-700 text-amber-300 hover:border-amber-500 hover:bg-slate-900'
+                    : 'border-gray-300 text-amber-700 hover:border-amber-500 hover:bg-white'
+                }`}
+              >
+                {mostrarTodasSucursales ? 'Ver menos' : 'Ver más sucursales'}
+                {mostrarTodasSucursales ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+              </button>
+            )}
+          </>
         ) : cargandoInventariosSucursales ? (
           <p className={`py-4 text-center text-sm ${muted}`}>Cargando inventarios de sucursales...</p>
         ) : (
@@ -876,14 +919,20 @@ export default function DashboardAdmin() {
               <Clock className="text-amber-500" size={20} /> Tiempos por etapa
             </h2>
             <p className={`mt-1 text-xs ${darkMode ? 'text-slate-400' : 'text-gray-500'}`}>
-              Duración promedio de cada tramo del pedido según su historial de estados.
+              Duración promedio según el historial; la aprobación solo se marca atrasada si un pedido supera 24 h.
             </p>
           </div>
-          {tiemposPorEtapa.cuelloBotella?.horas > 0 && (
+          {tiemposPorEtapa.aprobacionesFueraDePlazo > 0 && (
             <span className="flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-500">
-              <AlertCircle size={14} /> Cuello de botella: {tiemposPorEtapa.cuelloBotella.label} ({formatearHoras(tiemposPorEtapa.cuelloBotella.horas)})
+              <AlertCircle size={14} /> Aprobación fuera de plazo: {tiemposPorEtapa.aprobacionesFueraDePlazo} {tiemposPorEtapa.aprobacionesFueraDePlazo === 1 ? 'pedido' : 'pedidos'} (&gt;24 h)
             </span>
           )}
+          {tiemposPorEtapa.cuelloBotella?.horas > 0
+            && tiemposPorEtapa.cuelloBotella.label !== 'Aprobación' && (
+              <span className="flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-500">
+                <AlertCircle size={14} /> Cuello de botella: {tiemposPorEtapa.cuelloBotella.label} ({formatearHoras(tiemposPorEtapa.cuelloBotella.horas)})
+              </span>
+            )}
         </div>
 
         {cargandoTiempos && pedidosTiempos.length === 0 ? (
@@ -894,7 +943,10 @@ export default function DashboardAdmin() {
           <div className="space-y-3">
             {tiemposPorEtapa.etapas.map((etapa) => {
               const pct = tiemposPorEtapa.maxHoras > 0 ? (etapa.horas / tiemposPorEtapa.maxHoras) * 100 : 0;
-              const esCuello = tiemposPorEtapa.cuelloBotella?.label === etapa.label && etapa.horas > 0;
+              const esAprobacion = etapa.label === 'Aprobación';
+              const esCuello = esAprobacion
+                ? tiemposPorEtapa.aprobacionesFueraDePlazo > 0
+                : tiemposPorEtapa.cuelloBotella?.label === etapa.label && etapa.horas > 0;
               return (
                 <div key={etapa.label}>
                   <div className="mb-1 flex items-center justify-between text-xs font-semibold">
@@ -911,7 +963,7 @@ export default function DashboardAdmin() {
                   <div className={`h-2.5 w-full overflow-hidden rounded-full ${darkMode ? 'bg-slate-800' : 'bg-gray-100'}`}>
                     <div
                       className={`h-full rounded-full transition-all ${esCuello ? 'bg-rose-500' : 'bg-amber-500'}`}
-                      style={{ width: `${Math.max(pct, etapa.muestras > 0 ? 4 : 0)}%` }}
+                      style={{ width: `${Math.max(pct, etapa.muestras > 0 || esCuello ? 4 : 0)}%` }}
                     />
                   </div>
                 </div>

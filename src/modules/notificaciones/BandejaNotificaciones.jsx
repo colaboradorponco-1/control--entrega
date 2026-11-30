@@ -88,7 +88,7 @@ export default function BandejaNotificaciones() {
   const { perfil } = useAuth();
   const navigate = useNavigate();
   const {
-    avisos: avisosCrudos, urls, erroresUrl, cargando, error, cargar, marcarLeida, marcarTodas,
+    avisos: avisosCrudos, urls, miniaturas, erroresUrl, erroresMiniatura, cargando, error, cargar, marcarLeida, marcarTodas,
     archivar, restaurar, moverAPapelera, restaurarDePapelera, eliminarDefinitivo,
   } = useAvisos();
 
@@ -437,7 +437,9 @@ export default function BandejaNotificaciones() {
                       key={aviso.id}
                       aviso={aviso}
                       urls={urls}
+                      miniaturas={miniaturas}
                       erroresUrl={erroresUrl}
+                      erroresMiniatura={erroresMiniatura}
                       theme={tema}
                       onMarcarLeida={marcarLeida}
                       onAbrir={abrirAviso}

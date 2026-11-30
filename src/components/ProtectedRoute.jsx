@@ -1,13 +1,24 @@
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { authRepository } from '../repositories/AuthRepository';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 /**
  * Cada ruta debe incluir explícitamente los roles que pueden acceder.
  */
 export default function ProtectedRoute({ children, rolesPermitidos, excluirSuperadmin }) {
   const { usuario, perfil, perfilError, cargando, sesionExpirada } = useAuth();
+  const [errorCerrarSesion, setErrorCerrarSesion] = useState(null);
+
+  const cerrarSesion = async () => {
+    setErrorCerrarSesion(null);
+    try {
+      await authRepository.logout();
+    } catch (error) {
+      console.error('No se pudo cerrar la sesión de la cuenta desactivada:', error);
+      setErrorCerrarSesion(error.message || 'No se pudo cerrar la sesión. Inténtalo de nuevo.');
+    }
+  };
 
   // El aviso viaja en el state de la navegacion. Se memoiza para que
   // <Navigate> no vuelva a navegar en cada render (su efecto depende
@@ -55,6 +66,27 @@ export default function ProtectedRoute({ children, rolesPermitidos, excluirSuper
           className="rounded-xl border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800"
         >
           Volver a iniciar sesión
+        </button>
+      </div>
+    );
+  }
+
+  if (perfil.activo === false) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950 px-4 text-center text-slate-300">
+        <p className="text-sm font-semibold">Tu cuenta está desactivada.</p>
+        <p className="max-w-sm text-xs text-slate-500">
+          Contacta al administrador para recuperar el acceso.
+        </p>
+        {errorCerrarSesion && (
+          <p role="alert" className="max-w-sm text-xs text-red-300">{errorCerrarSesion}</p>
+        )}
+        <button
+          type="button"
+          onClick={cerrarSesion}
+          className="rounded-xl border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800"
+        >
+          Cerrar sesión
         </button>
       </div>
     );

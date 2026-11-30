@@ -5,6 +5,11 @@ import { useTheme } from '../../context/ThemeContext';
 import { usuariosRepository } from '../../repositories/usuariosRepository';
 import { authRepository } from '../../repositories/AuthRepository';
 import { duenosRepository } from '../../repositories/duenosRepository';
+import {
+  MENSAJE_POLITICA_PASSWORD,
+  PASSWORD_MINIMO,
+  passwordCumplePolitica,
+} from '../../utils/passwordPolicy';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import {
   LogOut, Users, Sun, Moon, Plus, Pencil, Trash2, KeyRound, X,
@@ -62,7 +67,7 @@ const obtenerDatosUsuarios = async (esSuperadministrador) => {
   }));
 
   const duenos = await duenosRepository.disponible()
-    ? await duenosRepository.listar()
+    ? await duenosRepository.listarConSucursales(sucursales)
     : [];
 
   return { usuarios, roles, sucursales, duenos };
@@ -206,6 +211,11 @@ export default function GestionUsuarios() {
     e.preventDefault();
     setMensaje(null);
 
+    if (modal === 'crear' && !passwordCumplePolitica(form.password)) {
+      setMensaje({ tipo: 'error', texto: MENSAJE_POLITICA_PASSWORD });
+      return;
+    }
+
     if (esRolConSucursal && !form.ruta) {
       setMensaje({ tipo: 'error', texto: 'Selecciona la ruta a la que pertenece el usuario' });
       return;
@@ -285,6 +295,10 @@ export default function GestionUsuarios() {
   const handleResetear = async (e) => {
     e.preventDefault();
     setMensaje(null);
+    if (!passwordCumplePolitica(nuevaPassword)) {
+      setMensaje({ tipo: 'error', texto: MENSAJE_POLITICA_PASSWORD });
+      return;
+    }
     setEnviando(true);
 
     const objetivo = usuarios.find((u) => u.id === editandoId);
@@ -695,14 +709,16 @@ export default function GestionUsuarios() {
                 <div>
                   <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>Nueva Contraseña</label>
                   <input
-                    type="text"
+                    type="password"
                     required
-                    minLength={6}
+                    minLength={PASSWORD_MINIMO}
+                    autoComplete="new-password"
                     value={nuevaPassword}
                     onChange={(e) => setNuevaPassword(e.target.value)}
-                    placeholder="Mínimo 6 caracteres"
+                    placeholder="Mínimo 8 caracteres"
                     className={`w-full px-4 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 transition ${input}`}
                   />
+                  <p className={`mt-1.5 text-xs ${muted}`}>{MENSAJE_POLITICA_PASSWORD}</p>
                 </div>
                 <button
                   type="submit"
@@ -750,14 +766,16 @@ export default function GestionUsuarios() {
                     <div>
                       <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>Contraseña *</label>
                       <input
-                        type="text"
+                        type="password"
                         required
-                        minLength={6}
+                        minLength={PASSWORD_MINIMO}
+                        autoComplete="new-password"
                         value={form.password}
                         onChange={(e) => setForm({ ...form, password: e.target.value })}
-                        placeholder="Mínimo 6 caracteres"
+                        placeholder="Mínimo 8 caracteres"
                         className={`w-full px-4 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 transition ${input}`}
                       />
+                      <p className={`mt-1.5 text-xs ${muted}`}>{MENSAJE_POLITICA_PASSWORD}</p>
                     </div>
                     )}
                   </>
@@ -791,12 +809,14 @@ export default function GestionUsuarios() {
                         className={`w-full px-4 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 transition ${input}`}
                       >
                         <option value="">Seleccione el dueño</option>
-                        {duenos.map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.nombre}
-                            {d.sucursales?.length ? '' : ' (sin sucursales)'}
-                          </option>
-                        ))}
+                        {duenos.map((d) => {
+                          const sucursalesAsignadas = d.sucursales?.map((sucursal) => sucursal.nombre).join(', ');
+                          return (
+                            <option key={d.id} value={d.id}>
+                              {d.nombre} ({sucursalesAsignadas || 'sin sucursales'})
+                            </option>
+                          );
+                        })}
                       </select>
                     ) : (
                       <div className={`p-4 border rounded-xl text-sm ${darkMode ? 'bg-amber-950/30 border-amber-500/30 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-700'}`}>

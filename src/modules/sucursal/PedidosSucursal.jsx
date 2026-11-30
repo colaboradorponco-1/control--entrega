@@ -50,7 +50,7 @@ const ESTADOS_PROBLEMA = [
   { valor: 'TIBIO', label: 'Fresco, pero tibio' },
   { valor: 'EMBALAJE', label: 'Embalaje dañado o húmedo' },
   { valor: 'DETERIORO', label: 'Presenta deterioro' },
-  { valor: 'OTRO', label: 'Otro problema' },
+  { valor: 'OTRO', label: 'Problema reportado' },
 ];
 
 const ETIQUETA_ESTADO_PRODUCTO = Object.fromEntries(
@@ -97,7 +97,6 @@ export default function PedidosSucursal() {
   const [ahora, setAhora] = useState(() => Date.now());
   const [observacionesEntrega, setObservacionesEntrega] = useState({});
   const [modoEntrega, setModoEntrega] = useState({});
-  const [estadoEntrega, setEstadoEntrega] = useState({});
   const [fotosEntrega, setFotosEntrega] = useState({});
   const [enviandoObservacionPedido, setEnviandoObservacionPedido] = useState(null);
   const [errorReporte, setErrorReporte] = useState({});
@@ -745,7 +744,6 @@ export default function PedidosSucursal() {
   const handleEnviarObservacionesEntrega = async (pedido) => {
     const texto = observacionesEntrega[pedido.id]?.trim() || '';
     const modo = modoEntrega[pedido.id] || '';
-    const estado = estadoEntrega[pedido.id] || '';
     const fotos = fotosEntrega[pedido.id] || [];
 
     if (!modo) {
@@ -757,13 +755,6 @@ export default function PedidosSucursal() {
         tipo: 'error',
         texto: 'Indica si todo llegó bien o reporta un problema.',
       });
-      return false;
-    }
-    if (modo === 'PROBLEMA' && !estado) {
-      setErrorReporte((actuales) => ({
-        ...actuales,
-        [pedido.id]: 'Selecciona qué problema encontraste.',
-      }));
       return false;
     }
     if (modo === 'PROBLEMA' && !texto) {
@@ -779,12 +770,11 @@ export default function PedidosSucursal() {
       setErrorReporte((actuales) => ({ ...actuales, [pedido.id]: '' }));
       await pedidosRepository.enviarObservacionesEntrega(pedido.id, {
         observaciones: texto,
-        estadoProducto: modo === 'CONFORME' ? 'CONFORME' : estado,
+        estadoProducto: modo === 'CONFORME' ? 'CONFORME' : 'OTRO',
         fotos,
       });
       setObservacionesEntrega((actuales) => ({ ...actuales, [pedido.id]: '' }));
       setModoEntrega((actuales) => ({ ...actuales, [pedido.id]: '' }));
-      setEstadoEntrega((actuales) => ({ ...actuales, [pedido.id]: '' }));
       setFotosEntrega((actuales) => ({ ...actuales, [pedido.id]: [] }));
       setMensaje({ tipo: 'exito', texto: `Reporte de entrega del pedido #${pedido.id} enviado.` });
       await cargar({ silencioso: true });
@@ -806,7 +796,6 @@ export default function PedidosSucursal() {
     const estado = reporte.estado_producto || '';
     const conforme = estado === 'CONFORME';
     setModoEntrega((actuales) => ({ ...actuales, [pedido.id]: conforme ? 'CONFORME' : 'PROBLEMA' }));
-    setEstadoEntrega((actuales) => ({ ...actuales, [pedido.id]: conforme ? '' : estado }));
     setObservacionesEntrega((actuales) => ({
       ...actuales,
       [pedido.id]: reporte.observaciones_entrega || '',
@@ -2166,7 +2155,6 @@ export default function PedidosSucursal() {
                 type="button"
                 onClick={() => {
                   setModoEntrega((actuales) => ({ ...actuales, [reporteAbierto.id]: 'CONFORME' }));
-                  setEstadoEntrega((actuales) => ({ ...actuales, [reporteAbierto.id]: '' }));
                 }}
                 aria-pressed={modoEntrega[reporteAbierto.id] === 'CONFORME'}
                 className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-bold transition ${
@@ -2183,7 +2171,6 @@ export default function PedidosSucursal() {
                 type="button"
                 onClick={() => {
                   setModoEntrega((actuales) => ({ ...actuales, [reporteAbierto.id]: 'PROBLEMA' }));
-                  setEstadoEntrega((actuales) => ({ ...actuales, [reporteAbierto.id]: '' }));
                 }}
                 aria-pressed={modoEntrega[reporteAbierto.id] === 'PROBLEMA'}
                 className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-bold transition ${
@@ -2200,35 +2187,7 @@ export default function PedidosSucursal() {
 
             {modoEntrega[reporteAbierto.id] === 'PROBLEMA' && (
               <div className="mt-3">
-                <p className={`mb-1.5 text-[11px] font-semibold ${muted}`}>¿Qué problema encontraste? *</p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {ESTADOS_PROBLEMA.map((opcion) => {
-                    const activo = estadoEntrega[reporteAbierto.id] === opcion.valor;
-                    return (
-                      <button
-                        key={opcion.valor}
-                        type="button"
-                        onClick={() => setEstadoEntrega((actuales) => ({
-                          ...actuales,
-                          [reporteAbierto.id]: activo ? '' : opcion.valor,
-                        }))}
-                        aria-pressed={activo}
-                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] font-bold transition ${
-                          activo
-                            ? 'border-rose-500/40 bg-rose-500/15 text-rose-500'
-                            : darkMode
-                              ? 'border-slate-800 bg-slate-950/60 text-slate-300 hover:bg-slate-800'
-                              : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-100'
-                        }`}
-                      >
-                        {activo
-                          ? <CheckCircle size={13} className="shrink-0" />
-                          : <span className="h-3 w-3 shrink-0 rounded-full border border-current" />}
-                        {opcion.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <p className={`mb-1.5 text-[11px] font-semibold ${muted}`}>Describe el problema *</p>
               </div>
             )}
 

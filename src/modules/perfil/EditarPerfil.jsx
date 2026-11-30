@@ -6,6 +6,10 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { authRepository } from '../../repositories/AuthRepository';
 import AvatarUsuario, { ESTILOS_AVATAR, urlAvatarSvg } from '../../components/AvatarUsuario';
+import {
+  MENSAJE_POLITICA_PASSWORD,
+  passwordCumplePolitica,
+} from '../../utils/passwordPolicy';
 
 const MAX_FOTO_MB = 3;
 
@@ -163,8 +167,8 @@ export default function EditarPerfil({ abierto, onCerrar }) {
   };
 
   const cambiarClave = async () => {
-    if (claveNueva.length < 8) {
-      avisar('error', 'La contraseña nueva necesita al menos 8 caracteres.');
+    if (!passwordCumplePolitica(claveNueva)) {
+      avisar('error', MENSAJE_POLITICA_PASSWORD);
       return;
     }
     if (claveNueva !== claveRepetida) {
@@ -365,7 +369,7 @@ export default function EditarPerfil({ abierto, onCerrar }) {
         <section className="mt-6 border-t border-slate-200/40 pt-5">
           <h3 className={`text-xs font-bold uppercase tracking-wider ${label}`}>Contraseña</h3>
           <p className={`mt-1 text-[11px] ${muted}`}>
-            Mínimo 8 caracteres. Cambiarla saca la sesión de los otros dispositivos.
+            {MENSAJE_POLITICA_PASSWORD} Cambiarla saca la sesión de los otros dispositivos.
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <div className="relative w-full sm:w-64">
