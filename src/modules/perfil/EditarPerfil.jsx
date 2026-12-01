@@ -45,7 +45,7 @@ export default function EditarPerfil({ abierto, onCerrar }) {
     setSemilla(perfil?.avatar_semilla || 'usuario');
     setMensaje(null);
     setConfirmacion(null);
-  }, [abierto, perfil?.nombre_completo, perfil?.avatar_estilo, perfil?.avatar_semilla, usuario?.email]);
+  }, [abierto, perfil?.nombre_completo, perfil?.avatar_estilo, perfil?.avatar_semilla]);
 
   useEffect(() => {
     if (!mensaje) return undefined;
