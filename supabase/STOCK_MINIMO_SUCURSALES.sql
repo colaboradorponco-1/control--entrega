@@ -13,13 +13,19 @@
 
 -- 1) Columna stock_minimo -------------------------------------
 ALTER TABLE public.sucursales
-  ADD COLUMN IF NOT EXISTS stock_minimo INT NOT NULL DEFAULT 0;
+  ADD COLUMN IF NOT EXISTS stock_minimo INT NOT NULL DEFAULT 1;
+
+UPDATE public.sucursales
+SET stock_minimo = 1;
+
+ALTER TABLE public.sucursales
+  ALTER COLUMN stock_minimo SET DEFAULT 1;
 
 ALTER TABLE public.sucursales
   DROP CONSTRAINT IF EXISTS sucursales_stock_minimo_check;
 
 ALTER TABLE public.sucursales
-  ADD CONSTRAINT sucursales_stock_minimo_check CHECK (stock_minimo >= 0);
+  ADD CONSTRAINT sucursales_stock_minimo_check CHECK (stock_minimo >= 1);
 
 -- 2) Lista de sucursales del dueño, ahora con stock_minimo -----
 DROP FUNCTION IF EXISTS public.listar_sucursales_pedido_dueno();

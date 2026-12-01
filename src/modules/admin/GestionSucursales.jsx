@@ -19,7 +19,7 @@ const SECTOR_COLOR = {
   PARTICULAR: 'bg-purple-500/10 text-purple-500 border-purple-500/20',
 };
 
-const EMPTY_FORM = { nombre: '', sector: '', ubicacion: null, enlaceMapa: '', stock_minimo: 0 };
+const EMPTY_FORM = { nombre: '', sector: '', ubicacion: null, enlaceMapa: '', stock_minimo: 1 };
 
 export default function GestionSucursales() {
   const { darkMode, toggleTheme } = useTheme();
@@ -101,7 +101,7 @@ export default function GestionSucursales() {
           ? { lat: Number(s.latitude), longitude: Number(s.longitude) }
           : null,
         enlaceMapa: s.map_url || '',
-        stock_minimo: s.stock_minimo || 0,
+        stock_minimo: s.stock_minimo || 1,
       });
     setEditandoId(s.id);
     setModal('editar');
@@ -145,6 +145,8 @@ export default function GestionSucursales() {
       return;
     }
 
+    const stockMinimo = Math.max(Number.parseInt(form.stock_minimo, 10) || 1, 1);
+
     try {
       setEnviando(true);
       if (editandoId) {
@@ -154,7 +156,7 @@ export default function GestionSucursales() {
           latitude: form.ubicacion?.lat ?? null,
           longitude: form.ubicacion?.longitude ?? null,
           map_url: enlaceMapa || null,
-          stock_minimo: parseInt(form.stock_minimo) || 0,
+          stock_minimo: stockMinimo,
         });
         setMensaje({ tipo: 'exito', texto: `Sucursal "${nombre}" actualizada` });
       } else {
@@ -164,7 +166,7 @@ export default function GestionSucursales() {
           latitude: form.ubicacion?.lat ?? null,
           longitude: form.ubicacion?.longitude ?? null,
           map_url: enlaceMapa || null,
-          stock_minimo: parseInt(form.stock_minimo) || 0,
+          stock_minimo: stockMinimo,
         });
         setMensaje({ tipo: 'exito', texto: `Sucursal "${nombre}" agregada en la zona ${form.sector}` });
       }
@@ -588,10 +590,10 @@ export default function GestionSucursales() {
                 </label>
                 <input
                   type="number"
-                  min="0"
+                  min="1"
                   value={form.stock_minimo}
                   onChange={(e) => setForm({ ...form, stock_minimo: e.target.value })}
-                  placeholder="Ej. 50"
+                  placeholder="Ej. 1"
                   className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none transition ${input}`}
                 />
                 <p className={`mt-1.5 text-[11px] ${muted}`}>
