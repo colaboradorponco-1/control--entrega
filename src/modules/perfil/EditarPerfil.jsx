@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Camera, Check, KeyRound, Loader2, Mail, Save, Trash2, User, X,
+  Camera, Check, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Mail, Save, Trash2, User, X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -21,24 +21,30 @@ export default function EditarPerfil({ abierto, onCerrar }) {
   const { darkMode } = useTheme();
 
   const [nombre, setNombre] = useState('');
-  const [correo, setCorreo] = useState('');
+  const [correoActualConfirmacion, setCorreoActualConfirmacion] = useState('');
+  const [correoNuevo, setCorreoNuevo] = useState('');
   const [claveNueva, setClaveNueva] = useState('');
   const [claveRepetida, setClaveRepetida] = useState('');
+  const [mostrarClaves, setMostrarClaves] = useState({ nueva: false, repetir: false });
   const [estiloElegido, setEstiloElegido] = useState('');
   const [semilla, setSemilla] = useState('');
   const [mensaje, setMensaje] = useState(null);
+  const [confirmacion, setConfirmacion] = useState(null);
   const [trabajando, setTrabajando] = useState('');
   const inputFoto = useRef(null);
 
   useEffect(() => {
     if (!abierto) return;
     setNombre(perfil?.nombre_completo || '');
-    setCorreo(usuario?.email || '');
+    setCorreoActualConfirmacion('');
+    setCorreoNuevo('');
     setClaveNueva('');
     setClaveRepetida('');
+    setMostrarClaves({ nueva: false, repetir: false });
     setEstiloElegido(perfil?.avatar_estilo || 'funEmoji');
     setSemilla(perfil?.avatar_semilla || 'usuario');
     setMensaje(null);
+    setConfirmacion(null);
   }, [abierto, perfil?.nombre_completo, perfil?.avatar_estilo, perfil?.avatar_semilla, usuario?.email]);
 
   useEffect(() => {
@@ -56,6 +62,13 @@ export default function EditarPerfil({ abierto, onCerrar }) {
   const label = darkMode ? 'text-slate-300' : 'text-gray-600';
   const muted = darkMode ? 'text-slate-400' : 'text-gray-500';
   const strong = darkMode ? 'text-white' : 'text-gray-900';
+  const campo = `min-h-11 w-full rounded-xl border px-4 py-2.5 text-sm outline-none transition focus:ring-2 ${input}`;
+  const botonPrimario = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-70';
+  const botonSecundario = `inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-bold transition ${
+    darkMode
+      ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+      : 'border-gray-300 text-gray-700 hover:bg-gray-100'
+  }`;
 
   const avisar = (tipo, texto) => setMensaje({ tipo, texto });
 
@@ -138,12 +151,22 @@ export default function EditarPerfil({ abierto, onCerrar }) {
   };
 
   const cambiarCorreo = async () => {
-    const nuevo = correo.trim();
+    const actual = correoActualConfirmacion.trim().toLowerCase();
+    const correoCuenta = usuario?.email?.trim().toLowerCase();
+    const nuevo = correoNuevo.trim();
+    if (!actual) {
+      avisar('error', 'Escribe tu correo actual para confirmar el cambio.');
+      return;
+    }
+    if (actual !== correoCuenta) {
+      avisar('error', 'El correo actual no coincide con el de esta cuenta.');
+      return;
+    }
     if (!nuevo) {
       avisar('error', 'Escribe el correo nuevo.');
       return;
     }
-    if (nuevo === usuario?.email) {
+    if (nuevo.toLowerCase() === correoCuenta) {
       avisar('error', 'Ese es el mismo correo que ya tenés.');
       return;
     }
@@ -155,10 +178,12 @@ export default function EditarPerfil({ abierto, onCerrar }) {
     setTrabajando('correo');
     try {
       await authRepository.cambiarEmail(nuevo);
-      avisar(
-        'exito',
-        `Se pidió el cambio a ${nuevo}. Si no entra al toque, abrí la bandeja de ese correo y confirmá el enlace que te enviamos.`
-      );
+      setCorreoActualConfirmacion('');
+      setCorreoNuevo('');
+      setConfirmacion({
+        titulo: 'Solicitud de cambio enviada',
+        texto: `Enviamos un enlace de confirmación a ${nuevo}. Abre ese correo y confirma el cambio; hasta entonces seguirás ingresando con tu correo actual.`,
+      });
     } catch (err) {
       avisar('error', err.message || 'No se pudo cambiar el correo.');
     } finally {
@@ -171,6 +196,10 @@ export default function EditarPerfil({ abierto, onCerrar }) {
       avisar('error', MENSAJE_POLITICA_PASSWORD);
       return;
     }
+    if (!claveRepetida) {
+      avisar('error', 'Repite la contraseña nueva para confirmarla.');
+      return;
+    }
     if (claveNueva !== claveRepetida) {
       avisar('error', 'Las dos contraseñas no son iguales.');
       return;
@@ -181,7 +210,11 @@ export default function EditarPerfil({ abierto, onCerrar }) {
       await authRepository.cambiarPassword(claveNueva);
       setClaveNueva('');
       setClaveRepetida('');
-      avisar('exito', 'Contraseña cambiada. Usá la nueva la próxima vez.');
+      setMostrarClaves({ nueva: false, repetir: false });
+      setConfirmacion({
+        titulo: 'Contraseña actualizada',
+        texto: 'Tu contraseña se cambió correctamente. Usa la nueva la próxima vez que inicies sesión.',
+      });
     } catch (err) {
       avisar('error', err.message || 'No se pudo cambiar la contraseña.');
     } finally {
@@ -189,9 +222,17 @@ export default function EditarPerfil({ abierto, onCerrar }) {
     }
   };
 
+  const cerrar = () => {
+    setClaveNueva('');
+    setClaveRepetida('');
+    setMostrarClaves({ nueva: false, repetir: false });
+    onCerrar();
+  };
+
   return (
-    <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm">
-      <div className={`w-full max-w-2xl rounded-2xl border p-5 shadow-2xl ${card}`}>
+    <>
+    <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-black/70 p-3 backdrop-blur-sm sm:p-4">
+      <div className={`max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border p-4 shadow-2xl sm:max-h-[calc(100dvh-2rem)] sm:p-6 ${card}`}>
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-2.5 text-amber-500">
@@ -206,7 +247,7 @@ export default function EditarPerfil({ abierto, onCerrar }) {
           </div>
           <button
             type="button"
-            onClick={onCerrar}
+            onClick={cerrar}
             className={`rounded-xl border p-2 ${darkMode ? 'border-slate-800 text-slate-400' : 'border-gray-300 text-gray-500'}`}
             aria-label="Cerrar"
           >
@@ -271,7 +312,7 @@ export default function EditarPerfil({ abierto, onCerrar }) {
           </div>
 
           <p className={`mt-4 text-xs font-semibold ${label}`}>Elegí un avatar de la galería</p>
-          <div className="mt-2 grid grid-cols-8 gap-2">
+          <div className="mt-2 grid grid-cols-4 gap-2 sm:grid-cols-6 md:grid-cols-8">
             {ESTILOS_AVATAR.map((opcion) => {
               const activo = estiloElegido === opcion.clave && !perfil?.foto_url;
               return (
@@ -308,19 +349,19 @@ export default function EditarPerfil({ abierto, onCerrar }) {
         {/* Nombre */}
         <section className="mt-6 border-t border-slate-200/40 pt-5">
           <h3 className={`text-xs font-bold uppercase tracking-wider ${label}`}>Nombre</h3>
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="mt-2 grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
             <input
               type="text"
               value={nombre}
               onChange={(e) => setNombre(e.target.value)}
               maxLength={120}
-              className={`w-full px-4 py-2.5 border rounded-xl text-sm outline-none focus:ring-2 transition sm:w-64 ${input}`}
+              className={campo}
             />
             <button
               type="button"
               onClick={guardarNombre}
               disabled={trabajando === 'nombre'}
-              className="flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-amber-400 disabled:opacity-60"
+              className={`${botonPrimario} w-full sm:w-auto`}
             >
               {trabajando === 'nombre'
                 ? <Loader2 size={16} className="animate-spin" />
@@ -334,33 +375,48 @@ export default function EditarPerfil({ abierto, onCerrar }) {
         <section className="mt-6 border-t border-slate-200/40 pt-5">
           <h3 className={`text-xs font-bold uppercase tracking-wider ${label}`}>Correo de acceso</h3>
           <p className={`mt-1 text-[11px] ${muted}`}>
-            Con este correo entrás al sistema. Si lo cambiás, te enviamos un enlace al correo
-            nuevo para confirmarlo.
+            Tu correo actual es <span className="font-semibold">{usuario?.email}</span>. Escribe ese
+            correo y el nuevo. Confirma los enlaces que te lleguen para completar el cambio.
           </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <div className="relative w-full sm:w-64">
-              <Mail size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${muted}`} />
-              <input
-                type="email"
-                value={correo}
-                onChange={(e) => setCorreo(e.target.value)}
-                className={`w-full pl-10 pr-4 py-2.5 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
-              />
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="min-w-0">
+              <label htmlFor="correo-actual" className={`mb-1 block text-xs font-semibold ${label}`}>Correo actual</label>
+              <div className="relative">
+                <Mail size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${muted}`} />
+                <input
+                  id="correo-actual"
+                  type="email"
+                  value={correoActualConfirmacion}
+                  onChange={(e) => setCorreoActualConfirmacion(e.target.value)}
+                  autoComplete="email"
+                  className={`${campo} pl-10`}
+                />
+              </div>
+            </div>
+            <div className="min-w-0">
+              <label htmlFor="correo-nuevo" className={`mb-1 block text-xs font-semibold ${label}`}>Correo nuevo</label>
+              <div className="relative">
+                <Mail size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${muted}`} />
+                <input
+                  id="correo-nuevo"
+                  type="email"
+                  value={correoNuevo}
+                  onChange={(e) => setCorreoNuevo(e.target.value)}
+                  autoComplete="email"
+                  className={`${campo} pl-10`}
+                />
+              </div>
             </div>
             <button
               type="button"
               onClick={cambiarCorreo}
               disabled={trabajando === 'correo'}
-              className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-bold transition disabled:opacity-60 ${
-                darkMode
-                  ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
-                  : 'border-gray-300 text-gray-700 hover:bg-gray-100'
-              }`}
+              className={`${botonPrimario} w-full sm:col-span-2 sm:w-fit`}
             >
               {trabajando === 'correo'
                 ? <Loader2 size={16} className="animate-spin" />
                 : <Mail size={16} />}
-              Cambiar correo
+              Guardar correo
             </button>
           </div>
         </section>
@@ -369,43 +425,71 @@ export default function EditarPerfil({ abierto, onCerrar }) {
         <section className="mt-6 border-t border-slate-200/40 pt-5">
           <h3 className={`text-xs font-bold uppercase tracking-wider ${label}`}>Contraseña</h3>
           <p className={`mt-1 text-[11px] ${muted}`}>
-            {MENSAJE_POLITICA_PASSWORD} Cambiarla saca la sesión de los otros dispositivos.
+            Escribe la nueva contraseña y repítela para confirmar. {MENSAJE_POLITICA_PASSWORD}
+            {' '}Cambiarla saca la sesión de los otros dispositivos.
           </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <div className="relative w-full sm:w-64">
-              <KeyRound size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${muted}`} />
-              <input
-                type="password"
-                value={claveNueva}
-                onChange={(e) => setClaveNueva(e.target.value)}
-                placeholder="Contraseña nueva"
-                className={`w-full pl-10 pr-4 py-2.5 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
-              />
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="min-w-0">
+              <label htmlFor="clave-nueva" className={`mb-1 block text-xs font-semibold ${label}`}>Contraseña nueva</label>
+              <div className="relative">
+                <KeyRound size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${muted}`} />
+                <input
+                  id="clave-nueva"
+                  type={mostrarClaves.nueva ? 'text' : 'password'}
+                  value={claveNueva}
+                  onChange={(e) => setClaveNueva(e.target.value)}
+                  autoComplete="new-password"
+                  className={`${campo} pl-10 pr-12`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setMostrarClaves((actual) => ({ ...actual, nueva: !actual.nueva }))}
+                  className={`absolute right-3 top-1/2 -translate-y-1/2 ${muted}`}
+                  aria-label={mostrarClaves.nueva ? 'Ocultar contraseña nueva' : 'Mostrar contraseña nueva'}
+                >
+                  {mostrarClaves.nueva ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
             </div>
-            <div className="relative w-full sm:w-64">
-              <KeyRound size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${muted}`} />
-              <input
-                type="password"
-                value={claveRepetida}
-                onChange={(e) => setClaveRepetida(e.target.value)}
-                placeholder="Repetí la contraseña"
-                className={`w-full pl-10 pr-4 py-2.5 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
-              />
+            <div className="min-w-0">
+              <label htmlFor="clave-repetida" className={`mb-1 block text-xs font-semibold ${label}`}>Repite la contraseña nueva</label>
+              <div className="relative">
+                <KeyRound size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${muted}`} />
+                <input
+                  id="clave-repetida"
+                  type={mostrarClaves.repetir ? 'text' : 'password'}
+                  value={claveRepetida}
+                  onChange={(e) => setClaveRepetida(e.target.value)}
+                  autoComplete="new-password"
+                  className={`${campo} pl-10 pr-12`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setMostrarClaves((actual) => ({ ...actual, repetir: !actual.repetir }))}
+                  className={`absolute right-3 top-1/2 -translate-y-1/2 ${muted}`}
+                  aria-label={mostrarClaves.repetir ? 'Ocultar repetición de contraseña' : 'Mostrar repetición de contraseña'}
+                >
+                  {mostrarClaves.repetir ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
             </div>
+            {claveRepetida && (
+              <p className={`text-xs font-semibold sm:col-span-2 ${
+                claveNueva === claveRepetida ? 'text-emerald-500' : 'text-red-500'
+              }`}>
+                {claveNueva === claveRepetida ? 'Las contraseñas coinciden.' : 'Las contraseñas no coinciden.'}
+              </p>
+            )}
             <button
               type="button"
               onClick={cambiarClave}
               disabled={trabajando === 'clave'}
-              className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-bold transition disabled:opacity-60 ${
-                darkMode
-                  ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
-                  : 'border-gray-300 text-gray-700 hover:bg-gray-100'
-              }`}
+              className={`${botonPrimario} w-full sm:col-span-2 sm:w-fit`}
             >
               {trabajando === 'clave'
                 ? <Loader2 size={16} className="animate-spin" />
                 : <KeyRound size={16} />}
-              Cambiar contraseña
+              Guardar contraseña
             </button>
           </div>
         </section>
@@ -413,17 +497,39 @@ export default function EditarPerfil({ abierto, onCerrar }) {
         <div className="mt-6 flex justify-end border-t border-slate-200/40 pt-4">
           <button
             type="button"
-            onClick={onCerrar}
-            className={`rounded-xl border px-4 py-2.5 text-sm font-bold transition ${
-              darkMode
-                ? 'border-slate-800 text-slate-400 hover:bg-slate-800'
-                : 'border-gray-300 text-gray-600 hover:bg-gray-100'
-            }`}
+            onClick={cerrar}
+            className={botonSecundario}
           >
             Listo
           </button>
         </div>
       </div>
     </div>
+    {confirmacion && (
+      <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="perfil-confirmacion-titulo"
+          className={`w-full max-w-md rounded-2xl border p-6 shadow-2xl ${card}`}
+        >
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500">
+            <CheckCircle2 size={26} />
+          </span>
+          <h3 id="perfil-confirmacion-titulo" className={`mt-4 text-center text-lg font-bold ${strong}`}>
+            {confirmacion.titulo}
+          </h3>
+          <p className={`mt-2 text-center text-sm leading-6 ${muted}`}>{confirmacion.texto}</p>
+          <button
+            type="button"
+            onClick={() => setConfirmacion(null)}
+            className={`${botonPrimario} mt-5 w-full`}
+          >
+            Entendido
+          </button>
+        </div>
+      </div>
+    )}
+    </>
   );
 }
