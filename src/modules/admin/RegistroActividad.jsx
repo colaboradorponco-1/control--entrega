@@ -137,23 +137,23 @@ export default function RegistroActividad() {
   const divide = darkMode ? 'divide-slate-800' : 'divide-gray-200';
 
   return (
-    <div className={`min-h-screen p-4 md:p-8 ${darkMode ? 'bg-slate-950 text-slate-100' : 'bg-gray-100 text-gray-900'}`}>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className={`flex items-center gap-3 text-2xl font-bold ${strong}`}>
+    <div className={`min-h-screen min-w-0 p-4 sm:p-6 md:p-8 ${darkMode ? 'bg-slate-950 text-slate-100' : 'bg-gray-100 text-gray-900'}`}>
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <h1 className={`flex items-center gap-3 text-xl font-bold sm:text-2xl ${strong}`}>
           <Table className="text-emerald-500" /> Registro de Actividad
         </h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => navigate('/panel')}
-            className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition ${card} ${muted} hover:opacity-80`}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition sm:flex-none ${card} ${muted} hover:opacity-80`}
           >
             <ArrowLeft size={16} /> Volver al panel
           </button>
           <button
             onClick={() => cargarLogs(pagina)}
             disabled={cargando}
-            className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition disabled:opacity-60 ${card} ${muted} hover:opacity-80`}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition disabled:opacity-60 sm:flex-none ${card} ${muted} hover:opacity-80`}
           >
             <RefreshCw size={16} className={cargando ? 'animate-spin' : ''} />
             Actualizar
@@ -161,20 +161,20 @@ export default function RegistroActividad() {
         </div>
       </div>
 
-      <div className="mb-4 flex flex-wrap gap-3">
-        <div className="relative min-w-[220px] flex-1">
+      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-6">
+        <div className="relative min-w-0 sm:col-span-2 xl:col-span-2">
           <Search size={15} className={`pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 ${muted}`} />
           <input
             value={busqueda}
             onChange={(e) => { setBusqueda(e.target.value); setPagina(0); }}
-            className={`w-full rounded-xl border py-2 pl-9 pr-3 text-sm outline-none ${input}`}
+            className={`w-full min-w-0 rounded-xl border py-2 pl-9 pr-3 text-sm outline-none ${input}`}
             placeholder="Buscar usuario, tabla o ID..."
           />
         </div>
         <select
           value={tablaFiltro}
           onChange={(e) => { setTablaFiltro(e.target.value); setPagina(0); }}
-          className={`rounded-xl border px-3 py-2 text-sm outline-none ${input}`}
+          className={`w-full min-w-0 rounded-xl border px-3 py-2 text-sm outline-none ${input}`}
         >
           <option value="todas">Todas las tablas</option>
           {tablas.map((t) => <option key={t} value={t}>{t}</option>)}
@@ -182,14 +182,14 @@ export default function RegistroActividad() {
         <select
           value={accionFiltro}
           onChange={(e) => { setAccionFiltro(e.target.value); setPagina(0); }}
-          className={`rounded-xl border px-3 py-2 text-sm outline-none ${input}`}
+          className={`w-full min-w-0 rounded-xl border px-3 py-2 text-sm outline-none ${input}`}
         >
           <option value="todas">Todas las acciones</option>
           <option value="INSERT">Creados</option>
           <option value="UPDATE">Modificados</option>
           <option value="DELETE">Eliminados</option>
         </select>
-        <label className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${input}`}>
+        <label className={`flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2 text-xs ${input}`}>
           Desde
           <input
             type="date"
@@ -199,7 +199,7 @@ export default function RegistroActividad() {
             className="min-w-0 bg-transparent text-sm outline-none"
           />
         </label>
-        <label className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${input}`}>
+        <label className={`flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2 text-xs ${input}`}>
           Hasta
           <input
             type="date"
@@ -219,7 +219,7 @@ export default function RegistroActividad() {
             setAccionFiltro('todas');
             setPagina(0);
           }}
-          className={`rounded-xl border px-3 py-2 text-sm font-semibold ${input}`}
+          className={`w-full rounded-xl border px-3 py-2 text-sm font-semibold sm:col-span-2 xl:col-span-1 ${input}`}
         >
           Limpiar filtros
         </button>
@@ -235,16 +235,88 @@ export default function RegistroActividad() {
         </div>
       )}
 
-      <div className={`overflow-x-auto rounded-2xl border ${card}`}>
-        <table className="w-full text-sm">
+      <div className="space-y-3 lg:hidden">
+        {!cargando && filtrados.map((log) => {
+          const tieneDetalle = Boolean(log.datos_anteriores || log.datos_nuevos);
+          const estaAbierto = abierto === log.id;
+          return (
+            <article key={log.id} className={`min-w-0 rounded-2xl border p-4 ${card}`}>
+              <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className={`text-xs ${muted}`}>Fecha</p>
+                  <p className={`text-sm font-semibold ${strong}`}>
+                    {log.creado_en ? new Date(log.creado_en).toLocaleString() : '—'}
+                  </p>
+                </div>
+                <span className={`whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] font-bold uppercase ${COLOR_ACCION[log.accion] || COLOR_ACCION.UPDATE}`}>
+                  {ETIQUETA_ACCION[log.accion] || log.accion}
+                </span>
+              </div>
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+                <div className="min-w-0">
+                  <dt className={`text-xs ${muted}`}>Usuario</dt>
+                  <dd className={`break-words font-medium ${strong}`}>{log.usuario_nombre || 'Sistema'}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className={`text-xs ${muted}`}>Tabla</dt>
+                  <dd className="break-all font-mono text-xs">{log.tabla}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className={`text-xs ${muted}`}>Registro</dt>
+                  <dd className={`break-all font-mono text-xs ${muted}`}>{log.registro_id ?? '—'}</dd>
+                </div>
+                <div className="flex items-end justify-end">
+                  {tieneDetalle ? (
+                    <button
+                      type="button"
+                      onClick={() => setAbierto(estaAbierto ? null : log.id)}
+                      className={`inline-flex min-h-10 items-center gap-1 rounded-lg border px-3 py-2 text-xs font-semibold ${muted} ${darkMode ? 'border-slate-700' : 'border-gray-300'}`}
+                    >
+                      {estaAbierto ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      {estaAbierto ? 'Ocultar detalle' : 'Ver detalle'}
+                    </button>
+                  ) : (
+                    <span className={`text-xs ${muted}`}>Sin detalle</span>
+                  )}
+                </div>
+              </dl>
+              {estaAbierto && tieneDetalle && (
+                <div className="mt-4 grid min-w-0 gap-3 sm:grid-cols-2">
+                  {log.datos_anteriores && (
+                    <div className={`min-w-0 rounded-xl border p-3 ${card}`}>
+                      <p className={`mb-2 text-xs font-bold uppercase tracking-wider ${muted}`}>Antes</p>
+                      <pre className={`max-h-72 overflow-auto whitespace-pre-wrap break-all text-[11px] ${strong}`}>
+                        {formatearJson(log.datos_anteriores)}
+                      </pre>
+                    </div>
+                  )}
+                  {log.datos_nuevos && (
+                    <div className={`min-w-0 rounded-xl border p-3 ${card}`}>
+                      <p className={`mb-2 text-xs font-bold uppercase tracking-wider ${muted}`}>Después</p>
+                      <pre className={`max-h-72 overflow-auto whitespace-pre-wrap break-all text-[11px] ${strong}`}>
+                        {formatearJson(log.datos_nuevos)}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              )}
+            </article>
+          );
+        })}
+        {cargando && <div className={`rounded-2xl border p-6 text-center text-sm ${card} ${muted}`}>Cargando actividad...</div>}
+        {!cargando && filtrados.length === 0 && <div className={`rounded-2xl border p-6 text-center text-sm ${card} ${muted}`}>No hay movimientos que coincidan con los filtros.</div>}
+      </div>
+
+      <div className={`hidden overflow-x-auto rounded-2xl border lg:block ${card}`}>
+        <table className="w-full min-w-[900px] table-fixed text-sm">
           <thead className={thead}>
             <tr>
-              <th className="p-3 text-left font-semibold">Fecha</th>
-              <th className="p-3 text-left font-semibold">Usuario</th>
-              <th className="p-3 text-left font-semibold">Acción</th>
-              <th className="p-3 text-left font-semibold">Tabla</th>
-              <th className="p-3 text-left font-semibold">Registro</th>
-              <th className="p-3 text-right font-semibold">Detalle</th>
+              <th className="w-44 whitespace-nowrap p-3 text-left font-semibold">Fecha</th>
+              <th className="w-44 whitespace-nowrap p-3 text-left font-semibold">Usuario</th>
+              <th className="w-32 whitespace-nowrap p-3 text-left font-semibold">Acción</th>
+              <th className="w-40 whitespace-nowrap p-3 text-left font-semibold">Tabla</th>
+              <th className="w-28 whitespace-nowrap p-3 text-left font-semibold">Registro</th>
+              <th className="w-28 whitespace-nowrap p-3 text-right font-semibold">Detalle</th>
             </tr>
           </thead>
           <tbody className={`divide-y ${divide}`}>
@@ -253,9 +325,9 @@ export default function RegistroActividad() {
                 <td colSpan={6} className={`p-6 text-center ${muted}`}>Cargando actividad...</td>
               </tr>
             )}
-            {!cargando && totalLogs === 0 && (
+            {!cargando && filtrados.length === 0 && (
               <tr>
-                <td colSpan={6} className={`p-6 text-center ${muted}`}>No hay movimientos para mostrar.</td>
+                <td colSpan={6} className={`p-6 text-center ${muted}`}>No hay movimientos que coincidan con los filtros.</td>
               </tr>
             )}
             {!cargando && filtrados.map((l) => {
@@ -267,18 +339,18 @@ export default function RegistroActividad() {
                     {l.creado_en ? new Date(l.creado_en).toLocaleString() : '—'}
                   </td>
                   <td className={`p-3 font-medium ${strong}`}>{l.usuario_nombre || 'Sistema'}</td>
-                  <td className="p-3">
-                    <span className={`inline-block rounded-lg border px-2 py-0.5 text-[11px] font-bold uppercase ${COLOR_ACCION[l.accion] || COLOR_ACCION.UPDATE}`}>
+                  <td className="whitespace-nowrap p-3">
+                    <span className={`inline-block whitespace-nowrap rounded-lg border px-2 py-0.5 text-[11px] font-bold uppercase ${COLOR_ACCION[l.accion] || COLOR_ACCION.UPDATE}`}>
                       {ETIQUETA_ACCION[l.accion] || l.accion}
                     </span>
                   </td>
-                  <td className="p-3 font-mono text-xs">{l.tabla}</td>
-                  <td className={`p-3 font-mono text-xs ${muted}`}>{l.registro_id ?? '—'}</td>
-                  <td className="p-3 text-right">
+                  <td className="whitespace-nowrap p-3 font-mono text-xs">{l.tabla}</td>
+                  <td className={`whitespace-nowrap p-3 font-mono text-xs ${muted}`}>{l.registro_id ?? '—'}</td>
+                  <td className="whitespace-nowrap p-3 text-right">
                     {tieneDetalle ? (
                       <button
                         onClick={() => setAbierto(estaAbierto ? null : l.id)}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${muted} ${darkMode ? 'border-slate-700' : 'border-gray-300'}`}
+                        className={`inline-flex whitespace-nowrap items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${muted} ${darkMode ? 'border-slate-700' : 'border-gray-300'}`}
                       >
                         {estaAbierto ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                         {estaAbierto ? 'Ocultar' : 'Ver'}
@@ -295,7 +367,7 @@ export default function RegistroActividad() {
       </div>
 
       {!cargando && totalLogs > POR_PAGINA && (
-        <div className={`mt-4 flex items-center justify-between ${muted}`}>
+        <div className={`mt-4 flex flex-wrap items-center justify-between gap-3 ${muted}`}>
           <span className="text-xs">Página {pagina + 1} de {Math.ceil(totalLogs / POR_PAGINA)}</span>
           <div className="flex gap-2">
             <button
@@ -324,7 +396,7 @@ export default function RegistroActividad() {
         const log = filtrados.find((l) => l.id === abierto);
         if (!log) return null;
         return (
-          <div className={`mt-4 grid gap-4 md:grid-cols-2`}>
+          <div className={`mt-4 hidden gap-4 md:grid md:grid-cols-2`}>
             {log.datos_anteriores && (
               <div className={`rounded-2xl border p-4 ${card}`}>
                 <p className={`mb-2 text-xs font-bold uppercase tracking-wider ${muted}`}>Antes</p>

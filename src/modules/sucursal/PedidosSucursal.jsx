@@ -936,6 +936,15 @@ export default function PedidosSucursal() {
               </span>
             </div>
 
+            {esVistaAdmin && (
+              <p className={`mt-1.5 flex items-center gap-1.5 text-xs ${normal}`}>
+                <Store size={13} className="shrink-0 text-amber-500" />
+                <span className={muted}>Para sucursal:</span>
+                <span className="font-semibold">{p.sucursales?.nombre || 'Sin sucursal asignada'}</span>
+                {p.sucursales?.sector && <span className={muted}>· {p.sucursales.sector}</span>}
+              </p>
+            )}
+
             <p className={`mt-2 text-sm font-bold ${strong}`}>
               {p.unidades} unidades
             </p>
@@ -1205,6 +1214,14 @@ export default function PedidosSucursal() {
                   {estadoInfo.label}
                 </span>
               </div>
+              {esVistaAdmin && (
+                <p className={`mt-1 flex items-center gap-1.5 text-xs ${normal}`}>
+                  <Store size={13} className="shrink-0 text-amber-500" />
+                  <span className={muted}>Para sucursal:</span>
+                  <span className="font-semibold">{item.sucursales?.nombre || 'Sin sucursal asignada'}</span>
+                  {item.sucursales?.sector && <span className={muted}>· {item.sucursales.sector}</span>}
+                </p>
+              )}
               <p className={`mt-1 text-xs ${muted}`}>
                 {item.unidades} unidades · pedido el {new Date(item.creado_en).toLocaleDateString('es-BO')}
                 {recepcionHistorial?.recibido_en

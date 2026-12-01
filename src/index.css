@@ -59,8 +59,12 @@ body {
   max-width: 100%;
 }
 
-.app-glass-theme :where(p, h1, h2, h3, h4, td, th) {
+.app-glass-theme :where(p, h1, h2, h3, h4) {
   overflow-wrap: anywhere;
+}
+
+.app-glass-theme :where(td, th) {
+  overflow-wrap: break-word;
 }
 
 @media (max-width: 767px) {
