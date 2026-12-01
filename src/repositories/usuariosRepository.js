@@ -10,8 +10,8 @@ const llamarEdgeFunction = async (payload) => {
     // functions.invoke no expone el cuerpo del error, asi que se
     // consulta la funcion directamente para conocer la causa real.
     const { data: supabaseConfig } = supabase;
-    const url = supabaseConfig?.supabaseUrl || import.meta.env.VITE_SUPABASE_URL;
-    const anon = supabaseConfig?.supabaseKey || import.meta.env.VITE_SUPABASE_ANON_KEY;
+    const url = (supabaseConfig?.supabaseUrl || import.meta.env.VITE_SUPABASE_URL || '').trim();
+    const anon = (supabaseConfig?.supabaseKey || import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
     if (url && anon) {
       try {
