@@ -104,9 +104,6 @@ export default function PedidosSucursal() {
   const [aprobandoPedido, setAprobandoPedido] = useState(null);
   const [mostrarEmergencia, setMostrarEmergencia] = useState(false);
   const [enviandoEmergencia, setEnviandoEmergencia] = useState(false);
-  const [disponibilidadEmergencia, setDisponibilidadEmergencia] = useState(null);
-  const [cargandoDisponibilidadEmergencia, setCargandoDisponibilidadEmergencia] = useState(false);
-  const [errorDisponibilidadEmergencia, setErrorDisponibilidadEmergencia] = useState('');
   const [formEmergencia, setFormEmergencia] = useState({ unidades: '', observaciones: '' });
   const [cancelandoEmergencia, setCancelandoEmergencia] = useState(null);
   const [expandidoHistorial, setExpandidoHistorial] = useState(null);
@@ -168,28 +165,6 @@ export default function PedidosSucursal() {
   const esVistaAdmin = ['administrador', 'superadmin', 'superadministrador'].includes(perfil?.roles?.nombre);
   const esAdmin = perfil?.roles?.nombre === 'administrador';
 
-  const cargarDisponibilidadEmergencia = useCallback(async () => {
-    try {
-      setCargandoDisponibilidadEmergencia(true);
-      setErrorDisponibilidadEmergencia('');
-      setDisponibilidadEmergencia(await pedidosRepository.obtenerDisponibilidadPedidosPlanta());
-    } catch (err) {
-      setErrorDisponibilidadEmergencia(err.message || 'No se pudo consultar la disponibilidad de planta.');
-    } finally {
-      setCargandoDisponibilidadEmergencia(false);
-    }
-  }, []);
-
-  const unidadesEmergenciaSolicitada = Number(formEmergencia.unidades) || 0;
-  const unidadesDisponiblesEmergencia = Number(disponibilidadEmergencia?.unidades_disponibles) || 0;
-  const excedeDisponibleEmergencia = unidadesEmergenciaSolicitada > unidadesDisponiblesEmergencia;
-
-  useEffect(() => {
-    if (!mostrarEmergencia) return undefined;
-    cargarDisponibilidadEmergencia();
-    const intervalo = window.setInterval(cargarDisponibilidadEmergencia, 30000);
-    return () => window.clearInterval(intervalo);
-  }, [mostrarEmergencia, cargarDisponibilidadEmergencia]);
   // La sucursal y su dueño conservan el reporte; el administrador lo recibe al reenviarlo.
   // El superadministrador no puede consultarlo.
   const esAdminReporte = perfil?.roles?.nombre === 'administrador';
@@ -501,13 +476,6 @@ export default function PedidosSucursal() {
       setMensaje({ tipo: 'error', texto: 'Ingresa una cantidad válida de unidades.' });
       return;
     }
-    if (unidades > unidadesDisponiblesEmergencia) {
-      setMensaje({
-        tipo: 'error',
-        texto: `Solo hay ${unidadesDisponiblesEmergencia} unidades disponibles en planta.`,
-      });
-      return;
-    }
     try {
       setEnviandoEmergencia(true);
       const { data, error } = await supabase.rpc('crear_pedido_emergencia', {
@@ -520,7 +488,6 @@ export default function PedidosSucursal() {
       setMostrarEmergencia(false);
       setFormEmergencia({ unidades: '', observaciones: '' });
       await cargar({ silencioso: true });
-      await cargarDisponibilidadEmergencia();
     } catch (err) {
       setMensaje({ tipo: 'error', texto: err.message || 'No se pudo crear el pedido de emergencia' });
     } finally {
@@ -2049,51 +2016,6 @@ export default function PedidosSucursal() {
               className={`w-full px-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
               placeholder="Cantidad de unidades"
             />
-            {excedeDisponibleEmergencia && (
-              <p className="mt-2 text-xs font-bold text-amber-500">
-                Pediste más de lo disponible en planta ({unidadesDisponiblesEmergencia} u).
-              </p>
-            )}
-
-            <section className={`mt-3 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-950/60' : 'border-gray-200 bg-gray-50'}`}>
-              <div className="flex items-center justify-between gap-2">
-                <p className={`text-xs font-bold ${label}`}>Disponibilidad actual de planta</p>
-                <button
-                  type="button"
-                  onClick={cargarDisponibilidadEmergencia}
-                  disabled={cargandoDisponibilidadEmergencia}
-                  className={`rounded-lg p-1.5 ${muted} transition hover:bg-black/5 disabled:opacity-50`}
-                  aria-label="Actualizar disponibilidad de planta"
-                  title="Actualizar disponibilidad"
-                >
-                  <RefreshCw size={14} className={cargandoDisponibilidadEmergencia ? 'animate-spin' : ''} />
-                </button>
-              </div>
-              {errorDisponibilidadEmergencia ? (
-                <p className="mt-2 text-xs text-red-500">{errorDisponibilidadEmergencia}</p>
-              ) : cargandoDisponibilidadEmergencia && !disponibilidadEmergencia ? (
-                <p className={`mt-2 text-xs ${muted}`}>Consultando inventario...</p>
-              ) : disponibilidadEmergencia ? (
-                <>
-                  <div className="mt-2 grid grid-cols-3 gap-2 text-center">
-                    <div>
-                      <p className={`text-[10px] ${muted}`}>En planta</p>
-                      <p className={`text-sm font-black ${strong}`}>{Number(disponibilidadEmergencia.unidades_stock) || 0} u</p>
-                    </div>
-                    <div>
-                      <p className={`text-[10px] ${muted}`}>Reservadas</p>
-                      <p className={`text-sm font-black ${strong}`}>{Number(disponibilidadEmergencia.unidades_reservadas) || 0} u</p>
-                    </div>
-                    <div>
-                      <p className={`text-[10px] ${muted}`}>Disponibles</p>
-                      <p className={`text-sm font-black text-emerald-500`}>{Number(disponibilidadEmergencia.unidades_disponibles) || 0} u</p>
-                    </div>
-                  </div>
-                  <p className={`mt-2 text-[10px] ${muted}`}>La disponibilidad puede cambiar mientras se procesa el pedido.</p>
-                </>
-              ) : null}
-            </section>
-
             <label className={`mt-3 block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
               Motivo de emergencia
             </label>
@@ -2119,7 +2041,7 @@ export default function PedidosSucursal() {
               </button>
               <button
                 type="submit"
-                disabled={enviandoEmergencia || !horarioPedidosAbierto || excedeDisponibleEmergencia}
+                disabled={enviandoEmergencia || !horarioPedidosAbierto}
                 className="flex-1 px-4 py-2.5 rounded-xl text-sm font-bold text-white bg-red-600 hover:bg-red-700 transition disabled:opacity-50"
               >
                 {enviandoEmergencia ? 'Enviando...' : horarioPedidosAbierto ? 'Crear emergencia' : 'Pedidos cerrados'}

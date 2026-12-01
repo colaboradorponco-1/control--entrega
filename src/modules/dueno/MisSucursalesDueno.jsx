@@ -121,8 +121,6 @@ export default function MisSucursalesDueno() {
     observaciones: '',
   });
   const [busquedaSucursal, setBusquedaSucursal] = useState('');
-  const [disponibilidad, setDisponibilidad] = useState(null);
-  const [cargandoDisponibilidad, setCargandoDisponibilidad] = useState(false);
   const [filtroEstado, setFiltroEstado] = useState(
     // Desde un aviso se abre el pedido exacto: no se filtra por
     // estado, porque el pedido puede estar en cualquier etapa.
@@ -247,35 +245,21 @@ export default function MisSucursalesDueno() {
     }
   }, [setError]);
 
-  const cargarDisponibilidad = useCallback(async () => {
-    try {
-      setCargandoDisponibilidad(true);
-      setDisponibilidad(await pedidosRepository.obtenerDisponibilidadPedidosPlanta());
-    } catch {
-      setDisponibilidad(null);
-    } finally {
-      setCargandoDisponibilidad(false);
-    }
-  }, []);
-
   useEffect(() => {
     cargar();
-    cargarDisponibilidad();
 
     const canal = supabase
       .channel('dueno-pedidos-rt')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pedidos' },
-        () => { cargar({ silencioso: true }); cargarDisponibilidad(); })
+        () => cargar({ silencioso: true }))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pedido_estado_historial' },
         () => cargar({ silencioso: true }))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pedido_reportes_entrega' },
         () => cargar({ silencioso: true }))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'control_inventario_diario' },
-        () => cargarDisponibilidad())
       .subscribe();
 
     return () => { supabase.removeChannel(canal); };
-  }, [cargar, cargarDisponibilidad]);
+  }, [cargar]);
 
 
   useEffect(() => {
@@ -398,10 +382,6 @@ export default function MisSucursalesDueno() {
       setError('La fecha del pedido no puede estar en el pasado.');
       return;
     }
-    if (excedeDisponible) {
-      setError(`Solo hay ${unidadesDisponibles} unidades disponibles en planta.`);
-      return;
-    }
     try {
       setEnviandoPedido(true);
       await pedidosRepository.crearParaDueno({
@@ -415,7 +395,6 @@ export default function MisSucursalesDueno() {
       setError(null);
       setMensaje('✓ Pedido enviado a la planta. Ya aparece en el seguimiento.');
       await cargar();
-      await cargarDisponibilidad();
     } catch (err) {
       setError(err.message || 'No se pudo enviar el pedido');
     } finally {
@@ -435,7 +414,6 @@ export default function MisSucursalesDueno() {
     setError(null);
     setMensaje('');
     setMostrarPedido(true);
-    cargarDisponibilidad();
   };
 
   const cancelarPedido = async (pedido, motivo) => {
@@ -476,18 +454,13 @@ export default function MisSucursalesDueno() {
     return base;
   }, [sucursales, busquedaSucursal, formPedido.sucursal_id]);
 
-  const unidadesPedidas = Number(formPedido.unidades) || 0;
-  const unidadesDisponibles = disponibilidad?.unidades_disponibles;
-  const excedeDisponible = typeof unidadesDisponibles === 'number' && unidadesPedidas > unidadesDisponibles;
-
   const abrirNuevoPedido = useCallback(async () => {
     setFormPedido({ sucursal_id: '', unidades: '', fecha: hoy, observaciones: '' });
     setBusquedaSucursal('');
     setError(null);
     setMensaje('');
     setMostrarPedido(true);
-    cargarDisponibilidad();
-  }, [hoy, setError, setMensaje, cargarDisponibilidad]);
+  }, [hoy, setError, setMensaje]);
 
   const archivarPedido = async (pedido) => {
     const archivar = !archivoPersonal.ids.has(String(pedido.id));
@@ -593,22 +566,6 @@ export default function MisSucursalesDueno() {
     [visibles]
   );
 
-  // Semáforo de stock: inventario de planta contra la suma de los
-  // mínimos definidos por el administrador para las sucursales del dueño.
-  const totalMinimo = useMemo(
-    () => sucursales.reduce((acc, s) => acc + (parseInt(s.stock_minimo, 10) || 0), 0),
-    [sucursales]
-  );
-
-  const semaforoStock = useMemo(() => {
-    if (!disponibilidad || totalMinimo <= 0) return null;
-    const stock = Number(disponibilidad.unidades_stock) || 0;
-    const disponibles = Number(disponibilidad.unidades_disponibles) || 0;
-    const pct = Math.round((stock / totalMinimo) * 100);
-    const estado = pct < 50 ? 'critico' : pct < 100 ? 'alerta' : 'ok';
-    return { stock, disponibles, pct, estado, faltan: Math.max(totalMinimo - stock, 0) };
-  }, [disponibilidad, totalMinimo]);
-
   // Título de pestaña con pendientes
   useEffect(() => {
     const titulo = metricas.pendientes > 0
@@ -642,31 +599,6 @@ export default function MisSucursalesDueno() {
     document.addEventListener('keydown', manejarTecla);
     return () => document.removeEventListener('keydown', manejarTecla);
   }, [esDueño, sinVinculo, sucursales.length, mostrarPedido, abrirNuevoPedido]);
-
-  // ─── Alerta de stock predictivo ─────────────────────────────────────────────
-  const stockPredictivo = useMemo(() => {
-    if (!disponibilidad || totalMinimo <= 0) return null;
-    const stock = Number(disponibilidad.unidades_stock) || 0;
-    const reservadas = Number(disponibilidad.unidades_reservadas) || 0;
-    const enPreparacion = visibles.filter(
-      (p) => ['EN_PREPARACION', 'LISTO', 'APROBADO'].includes(p.estado)
-    );
-    const unidadesComprometidas = enPreparacion.reduce(
-      (a, p) => a + (parseInt(p.unidades) || 0), 0
-    );
-    const stockProyectado = stock - unidadesComprometidas;
-    const pct = Math.round((stockProyectado / totalMinimo) * 100);
-    const estado = stockProyectado < 0 ? 'critico' : pct < 50 ? 'critico' : pct < 100 ? 'alerta' : 'ok';
-    return {
-      stock,
-      reservadas,
-      unidadesComprometidas,
-      stockProyectado,
-      pct,
-      estado,
-      faltan: Math.max(totalMinimo - stockProyectado, 0),
-    };
-  }, [disponibilidad, totalMinimo, visibles]);
 
   // ─── Alertas de SLA (pedidos estancados) ────────────────────────────────────
   const alertasSLA = useMemo(() => {
@@ -1055,18 +987,6 @@ export default function MisSucursalesDueno() {
               </div>
             </div>
           )}
-          {/* Alerta de Stock */}
-          {semaforoStock && semaforoStock.estado !== 'ok' && (
-            <div className={`rounded-2xl border p-4 ${semaforoStock.estado === 'critico' ? (darkMode ? 'bg-red-950/30 border-red-500/30' : 'bg-red-50 border-red-200') : (darkMode ? 'bg-amber-950/30 border-amber-500/30' : 'bg-amber-50 border-amber-200')}`}>
-              <p className={`text-sm font-bold mb-1 ${semaforoStock.estado === 'critico' ? (darkMode ? 'text-red-300' : 'text-red-900') : (darkMode ? 'text-amber-300' : 'text-amber-900')}`}>
-                Alerta de Inventario
-              </p>
-              <p className={`text-xs ${darkMode ? 'text-slate-300' : 'text-gray-600'}`}>
-                El stock de planta {semaforoStock.estado === 'critico' ? 'está en nivel crítico' : 'está por debajo del mínimo'}. 
-                Faltan {semaforoStock.faltan} unidades para cubrir el mínimo.
-              </p>
-            </div>
-          )}
           </div>
         )}
 
@@ -1100,27 +1020,6 @@ export default function MisSucursalesDueno() {
                 </div>
               ))}
             </div>
-          </div>
-        )}
-
-        {/* ── Stock predictivo ── */}
-        {vistaPanel === 'inventario' && stockPredictivo && stockPredictivo.estado !== 'ok' && (
-          <div className={`mb-6 rounded-2xl border p-4 ${
-            stockPredictivo.estado === 'critico'
-              ? darkMode ? 'bg-red-950/30 border-red-500/30' : 'bg-red-50 border-red-200'
-              : darkMode ? 'bg-amber-950/30 border-amber-500/30' : 'bg-amber-50 border-amber-200'
-          }`}>
-            <div className="flex items-center gap-2 mb-2">
-              <Boxes size={18} className={stockPredictivo.estado === 'critico' ? 'text-red-500' : 'text-amber-500'} />
-              <p className={`text-sm font-bold ${stockPredictivo.estado === 'critico' ? (darkMode ? 'text-red-300' : 'text-red-900') : (darkMode ? 'text-amber-300' : 'text-amber-900')}`}>
-                Stock predictivo {stockPredictivo.estado === 'critico' ? 'crítico' : 'bajo'}
-              </p>
-            </div>
-            <p className={`text-xs ${darkMode ? 'text-slate-300' : 'text-gray-600'}`}>
-              Stock actual: {stockPredictivo.stock} u · Comprometido en preparación: {stockPredictivo.unidadesComprometidas} u ·
-              Stock proyectado: <span className="font-bold">{stockPredictivo.stockProyectado} u</span>
-              {stockPredictivo.faltan > 0 && ` · Faltan ${stockPredictivo.faltan} u para cubrir el mínimo.`}
-            </p>
           </div>
         )}
 
@@ -1171,70 +1070,6 @@ export default function MisSucursalesDueno() {
                   )}
                 </div>
               ))}
-            </div>
-          </div>
-        )}
-
-        {/* ── Semáforo de stock ── */}
-        {vistaPanel === 'inventario' && semaforoStock && (
-          <div className={`mb-6 rounded-2xl border p-4 ${
-            semaforoStock.estado === 'critico'
-              ? darkMode ? 'border-red-500/40 bg-red-950/30' : 'border-red-200 bg-red-50'
-              : semaforoStock.estado === 'alerta'
-                ? darkMode ? 'border-amber-500/40 bg-amber-950/30' : 'border-amber-200 bg-amber-50'
-                : darkMode ? 'border-emerald-500/40 bg-emerald-950/30' : 'border-emerald-200 bg-emerald-50'
-          }`}>
-            <div className="flex items-start gap-3">
-              <span className={`mt-1.5 h-3 w-3 shrink-0 rounded-full ${
-                semaforoStock.estado === 'critico'
-                  ? 'bg-red-500'
-                  : semaforoStock.estado === 'alerta'
-                    ? 'bg-amber-500'
-                    : 'bg-emerald-500'
-              }`} />
-              <div className="min-w-0 flex-1">
-                <p className={`text-sm font-bold ${strong}`}>
-                  {semaforoStock.estado === 'critico'
-                    ? 'Stock de planta en nivel crítico'
-                    : semaforoStock.estado === 'alerta'
-                      ? 'Stock de planta por debajo del mínimo'
-                      : 'Stock de planta suficiente'}
-                </p>
-                <p className={`mt-0.5 text-xs ${normal}`}>
-                  Hay <span className="font-bold">{semaforoStock.stock} u</span> en planta y tus
-                  sucursales necesitan al menos <span className="font-bold">{totalMinimo} u</span>
-                  {semaforoStock.faltan > 0
-                    ? ` · faltan ${semaforoStock.faltan} u para cubrir el mínimo.`
-                    : ' · el mínimo está cubierto.'}
-                  {semaforoStock.disponibles !== semaforoStock.stock
-                    ? ` Disponibles para pedidos nuevos: ${semaforoStock.disponibles} u.`
-                    : ''}
-                </p>
-                <div className={`mt-2 h-2 w-full overflow-hidden rounded-full ${darkMode ? 'bg-slate-800' : 'bg-white/70'}`}>
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      semaforoStock.estado === 'critico'
-                        ? 'bg-red-500'
-                        : semaforoStock.estado === 'alerta'
-                          ? 'bg-amber-500'
-                          : 'bg-emerald-500'
-                    }`}
-                    style={{ width: `${Math.min(semaforoStock.pct, 100)}%` }}
-                  />
-                </div>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {sucursales
-                    .filter((s) => (parseInt(s.stock_minimo, 10) || 0) > 0)
-                    .map((s) => (
-                      <span
-                        key={s.id}
-                        className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${darkMode ? 'border-slate-700 text-slate-300' : 'border-gray-300 text-gray-600'}`}
-                      >
-                        {s.nombre} · mín. {s.stock_minimo} u
-                      </span>
-                    ))}
-                </div>
-              </div>
             </div>
           </div>
         )}
@@ -1541,23 +1376,6 @@ export default function MisSucursalesDueno() {
                 </button>
               </div>
               <form onSubmit={crearPedido} className="space-y-4">
-                {/* Disponibilidad planta */}
-                <div className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
-                  darkMode ? 'border-slate-800 bg-slate-950/50' : 'border-gray-200 bg-gray-50'
-                } ${muted}`}>
-                  {cargandoDisponibilidad ? (
-                    <><Loader2 size={14} className="animate-spin" /> Consultando disponibilidad de planta...</>
-                  ) : disponibilidad ? (
-                    <>
-                      <Boxes size={14} className="text-emerald-500" /> Disponible en planta:
-                      <span className={`font-bold ${strong}`}>{disponibilidad.unidades_disponibles ?? 0} u</span>
-                      {disponibilidad.kilos_stock ? <span>· {Number(disponibilidad.kilos_stock).toFixed(1)} kg</span> : null}
-                    </>
-                  ) : (
-                    <>No se pudo consultar la disponibilidad de planta.</>
-                  )}
-                </div>
-
                 {/* Sucursal */}
                 <div>
                   <label className={`block text-xs font-semibold uppercase tracking-wider ${muted}`}>Sucursal *</label>
@@ -1595,11 +1413,6 @@ export default function MisSucursalesDueno() {
                     onChange={(e) => setFormPedido({ ...formPedido, unidades: e.target.value })}
                     className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm normal-case ${input}`}
                   />
-                  {excedeDisponible && (
-                    <span className="mt-1.5 block text-[11px] font-bold normal-case text-amber-500">
-                      Pediste más de lo disponible en planta ({unidadesDisponibles} u). La planta podría no cubrirlo.
-                    </span>
-                  )}
                 </label>
 
                 {/* Fecha */}
@@ -1639,7 +1452,7 @@ export default function MisSucursalesDueno() {
                   </button>
                   <button
                     type="submit"
-                    disabled={enviandoPedido || !horarioPedidosAbierto || excedeDisponible}
+                    disabled={enviandoPedido || !horarioPedidosAbierto}
                     className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-purple-700 disabled:opacity-60"
                   >
                     {enviandoPedido
