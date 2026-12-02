@@ -11,9 +11,8 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
-    // sessionStorage (no localStorage) para que cada pestaña tenga su
-    // propia sesión: así se puede entrar con otro usuario en otra
-    // pestaña sin que se pisen entre sí.
-    storage: window.sessionStorage,
+    // localStorage conserva la sesión al cerrar y volver a abrir la app.
+    // Las pestañas del mismo navegador compartirán la misma cuenta.
+    storage: window.localStorage,
   },
 });

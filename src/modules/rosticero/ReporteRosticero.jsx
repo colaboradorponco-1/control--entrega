@@ -11,7 +11,7 @@ import FirmaCanvas from '../../components/FirmaCanvas';
 import {
   ArrowLeft, LogOut, Sun, Moon, Loader2, Plus, X,
   ClipboardList, CheckCircle, AlertCircle, Archive, ArchiveRestore,
-  Search, ChevronLeft, ChevronRight, Printer, Pencil,
+  Search, ChevronLeft, ChevronRight, Printer, Pencil, History,
 } from 'lucide-react';
 import {
   normalizarBusqueda,
@@ -46,7 +46,7 @@ const formularioInicialRosticero = () => ({
 
 export default function ReporteRosticero() {
   const { darkMode, toggleTheme } = useTheme();
-  const { perfil, usuario } = useAuth();
+  const { perfil } = useAuth();
   const navigate = useNavigate();
 
   const [reportes, setReportes] = useState([]);
@@ -59,6 +59,10 @@ export default function ReporteRosticero() {
   const [mensaje, setMensaje] = useState(null);
   const [verArchivadosPersonales, setVerArchivadosPersonales] = useState(false);
   const [procesandoId, setProcesandoId] = useState(null);
+  const [historialAbierto, setHistorialAbierto] = useState(null);
+  const [historialEdiciones, setHistorialEdiciones] = useState({});
+  const [historialCargandoId, setHistorialCargandoId] = useState(null);
+  const [errorHistorial, setErrorHistorial] = useState(null);
   const [periodo, setPeriodo] = useState(rangoUltimos30Dias);
   const [sucursalFiltro, setSucursalFiltro] = useState('todas');
   const [busqueda, setBusqueda] = useState('');
@@ -181,8 +185,8 @@ export default function ReporteRosticero() {
   };
 
   const editarReporte = (reporte) => {
-    if (!puedeGestionarReportes || reporte.creado_por !== usuario?.id) {
-      setError('Solo puedes editar tus propios reportes activos.');
+    if (!puedeGestionarReportes || reporte.archivado) {
+      setError('Solo puedes editar reportes activos de tu sucursal.');
       return;
     }
     if (Number(reporte.sucursal_id) !== Number(perfil?.sucursal_id)) {
@@ -209,6 +213,34 @@ export default function ReporteRosticero() {
     setFirma(null);
     setError(null);
     setMostrarForm(true);
+  };
+
+  const verHistorialEdiciones = async (reporteId) => {
+    const id = Number(reporteId);
+    if (historialAbierto === id) {
+      setHistorialAbierto(null);
+      setErrorHistorial(null);
+      return;
+    }
+
+    setHistorialAbierto(id);
+    setErrorHistorial(null);
+    if (Object.prototype.hasOwnProperty.call(historialEdiciones, id)) return;
+
+    setHistorialCargandoId(id);
+    try {
+      const { data, error: errorConsulta } = await supabase
+        .from('reportes_rosticero_historial')
+        .select('id, usuario_nombre, creado_en')
+        .eq('reporte_id', id)
+        .order('creado_en', { ascending: false });
+      if (errorConsulta) throw errorConsulta;
+      setHistorialEdiciones((actual) => ({ ...actual, [id]: data || [] }));
+    } catch (err) {
+      setErrorHistorial(err.message || 'No se pudo cargar el historial de ediciones.');
+    } finally {
+      setHistorialCargandoId(null);
+    }
   };
 
   const guardarReporte = async (e) => {
@@ -297,6 +329,8 @@ export default function ReporteRosticero() {
       setReporteEnEdicion(null);
       setFirma(null);
       setMostrarForm(false);
+      setHistorialEdiciones({});
+      setHistorialAbierto(null);
       setPagina(0);
       await cargar(0);
     } catch (err) {
@@ -842,6 +876,39 @@ export default function ReporteRosticero() {
                     <p className={`mt-2 text-[10px] ${muted}`}>
                       Cajero: {r.cajero || textoNoInformado} · Supervisor: {r.supervisor || textoNoInformado} · Registrado por: {r.creado_por_nombre || textoNoInformado}
                     </p>
+                    {puedeGestionarReportes && (
+                      <div className="mt-2">
+                        <button
+                          type="button"
+                          onClick={() => verHistorialEdiciones(r.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold ${muted} hover:bg-slate-500/10`}
+                          aria-expanded={historialAbierto === Number(r.id)}
+                        >
+                          <History size={14} />
+                          {historialAbierto === Number(r.id) ? 'Ocultar historial' : 'Historial de ediciones'}
+                        </button>
+                        {historialAbierto === Number(r.id) && (
+                          <div className={`mt-2 rounded-xl border p-3 text-xs ${darkMode ? 'border-slate-700 bg-slate-950/40' : 'border-gray-200 bg-gray-50'}`}>
+                            {historialCargandoId === Number(r.id) ? (
+                              <p className={muted}>Cargando historial...</p>
+                            ) : errorHistorial ? (
+                              <p className="text-red-500">No se pudo cargar el historial: {errorHistorial}</p>
+                            ) : historialEdiciones[Number(r.id)]?.length ? (
+                              <ul className="space-y-2">
+                                {historialEdiciones[Number(r.id)].map((edicion) => (
+                                  <li key={edicion.id} className={normal}>
+                                    <span className="font-semibold">{edicion.usuario_nombre || 'Usuario'}</span>
+                                    <span className={muted}> · {new Date(edicion.creado_en).toLocaleString('es-BO')}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className={muted}>Este reporte todavía no tiene ediciones registradas.</p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {r.firma_url && (
                       <img
                         src={r.firma_url}
@@ -860,7 +927,7 @@ export default function ReporteRosticero() {
                     >
                       <Printer size={14} />
                     </button>
-                    {puedeGestionarReportes && !verArchivadosPersonales && r.creado_por === usuario?.id && (
+                    {puedeGestionarReportes && !verArchivadosPersonales && !r.archivado && (
                       <button
                         type="button"
                         onClick={() => editarReporte(r)}

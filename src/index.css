@@ -94,6 +94,9 @@ body {
   --marca-negro: #0c0908;
   --marca-rojo: #cf141d;
   --marca-gris: #424243;
+  --app-glass-surface-filter: blur(18px);
+  --app-glass-control-filter: blur(12px);
+  --app-glass-note-filter: blur(14px);
   min-height: 100vh;
   flex: 1;
   color: var(--marca-negro);
@@ -149,8 +152,8 @@ html.dark .app-glass-theme {
   border-color: rgba(66, 66, 67, 0.2) !important;
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.83), rgba(255, 255, 255, 0.58)) !important;
   box-shadow: 0 12px 34px rgba(12, 9, 8, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.82);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: var(--app-glass-surface-filter);
+  -webkit-backdrop-filter: var(--app-glass-surface-filter);
 }
 
 html.dark .app-glass-theme [class~="rounded-xl"][class~="bg-slate-900"],
@@ -171,8 +174,8 @@ html.dark .app-glass-theme [class~="rounded-3xl"][class*="dark:bg-slate-900/"] {
   border-color: rgba(255, 255, 255, 0.2) !important;
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.13), rgba(66, 66, 67, 0.68)) !important;
   box-shadow: 0 14px 38px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.15);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: var(--app-glass-surface-filter);
+  -webkit-backdrop-filter: var(--app-glass-surface-filter);
 }
 
 .app-glass-theme input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([class~="bg-transparent"]),
@@ -181,8 +184,8 @@ html.dark .app-glass-theme [class~="rounded-3xl"][class*="dark:bg-slate-900/"] {
   border-color: rgba(66, 66, 67, 0.28) !important;
   background-color: rgba(255, 255, 255, 0.65) !important;
   color: var(--marca-negro) !important;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: var(--app-glass-control-filter);
+  -webkit-backdrop-filter: var(--app-glass-control-filter);
 }
 
 html.dark .app-glass-theme input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([class~="bg-transparent"]),
@@ -293,8 +296,8 @@ html.dark .inventario-aero-page {
   border-color: rgba(66, 66, 67, 0.2) !important;
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.83), rgba(255, 255, 255, 0.58)) !important;
   box-shadow: 0 12px 34px rgba(12, 9, 8, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.82);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: var(--app-glass-surface-filter);
+  -webkit-backdrop-filter: var(--app-glass-surface-filter);
 }
 
 html.dark .inventario-glass {
@@ -308,8 +311,8 @@ html.dark .inventario-glass {
   border-color: rgba(66, 66, 67, 0.28) !important;
   background: rgba(255, 255, 255, 0.65) !important;
   color: #0c0908 !important;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: var(--app-glass-control-filter);
+  -webkit-backdrop-filter: var(--app-glass-control-filter);
 }
 
 html.dark .inventario-glass-control {
@@ -366,8 +369,8 @@ html.dark .inventario-brand-kicker {
   border-color: rgba(252, 195, 2, 0.42) !important;
   background: rgba(252, 195, 2, 0.12) !important;
   color: #0c0908;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: var(--app-glass-note-filter);
+  -webkit-backdrop-filter: var(--app-glass-note-filter);
 }
 
 html.dark .inventario-brand-note {
@@ -477,5 +480,15 @@ html.dark .inventario-table-head {
 
   html.dark .inventario-responsive-table tbody td::before {
     color: rgba(255, 255, 255, 0.72);
+  }
+}
+
+@media (max-width: 1023px) {
+  .app-glass-theme,
+  .app-glass-theme * {
+    --app-glass-surface-filter: none;
+    --app-glass-control-filter: none;
+    --app-glass-note-filter: none;
+    --tw-backdrop-blur: blur(0px) !important;
   }
 }
