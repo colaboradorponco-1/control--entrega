@@ -5,7 +5,7 @@ import App from './App.jsx'
 
 async function limpiarCacheObsoleto() {
   try {
-    const clave = 'perfil-correo-password-20261201';
+    const clave = 'sesion-persistente-movil-20261202';
     if (localStorage.getItem('app-cache-version') === clave) return;
     if ('serviceWorker' in navigator) {
       const registros = await navigator.serviceWorker.getRegistrations();
