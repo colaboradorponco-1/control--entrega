@@ -792,7 +792,7 @@ export default function MisSucursalesDueno() {
     ]);
 
     autoTable(doc, {
-      head: [['#', 'Sucursal', 'Fecha requerida', 'Pedido creado', 'Unidades', 'Kilos', 'Estado']],
+      head: [['#', 'Sucursal', 'Fecha requerida', 'Fecha de creación', 'Unidades', 'Kilos', 'Estado']],
       body: filas,
       startY: 48,
       styles: { fontSize: 8 },
@@ -807,7 +807,7 @@ export default function MisSucursalesDueno() {
       'N°': p.id,
       Sucursal: p.sucursales?.nombre || '—',
       'Fecha requerida': p.fecha ? new Date(`${p.fecha}T12:00:00`).toLocaleDateString('es-BO') : '—',
-      'Pedido creado': p.creado_en
+      'Fecha de creación del pedido': p.creado_en
         ? new Date(p.creado_en).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' })
         : '—',
       Unidades: p.unidades,
@@ -1665,7 +1665,7 @@ export default function MisSucursalesDueno() {
                             </span>
                             {p.creado_en && (
                               <span className={`mt-1 block whitespace-nowrap text-[10px] font-normal ${muted}`}>
-                                Creado: {new Date(p.creado_en).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' })}
+                                Fecha de creación: {new Date(p.creado_en).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' })}
                               </span>
                             )}
                           </div>
