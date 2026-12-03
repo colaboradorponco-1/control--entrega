@@ -11,6 +11,11 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="description" content="Sistema de Control de Pollo - Gestión Avícola Profesional" />
     <title>Sistema Control Pollo</title>
+    <style>
+      @keyframes indicador-carga {
+        to { transform: rotate(360deg); }
+      }
+    </style>
     <script>
       (function () {
         try {
@@ -21,7 +26,19 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main
+        role="status"
+        aria-live="polite"
+        style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#0f172a;color:#cbd5e1;font:600 15px system-ui,sans-serif"
+      >
+        <span
+          aria-hidden="true"
+          style="width:28px;height:28px;border:3px solid #334155;border-top-color:#f59e0b;border-radius:50%;animation:indicador-carga .8s linear infinite"
+        ></span>
+        <span>Cargando el sistema...</span>
+      </main>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
