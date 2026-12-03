@@ -784,14 +784,15 @@ export default function MisSucursalesDueno() {
     const filas = filtrados.map((p) => [
       '#' + p.id,
       p.sucursales?.nombre || '—',
-      p.fecha ? new Date(p.fecha).toLocaleDateString('es-BO') : '—',
+      p.fecha ? new Date(`${p.fecha}T12:00:00`).toLocaleDateString('es-BO') : '—',
+      p.creado_en ? new Date(p.creado_en).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' }) : '—',
       String(p.unidades),
       p.kilos_despachados ? parseFloat(p.kilos_despachados).toFixed(1) : '—',
       ETIQUETA_ESTADO[p.estado] || p.estado,
     ]);
 
     autoTable(doc, {
-      head: [['#', 'Sucursal', 'Fecha', 'Unidades', 'Kilos', 'Estado']],
+      head: [['#', 'Sucursal', 'Fecha requerida', 'Pedido creado', 'Unidades', 'Kilos', 'Estado']],
       body: filas,
       startY: 48,
       styles: { fontSize: 8 },
@@ -805,7 +806,10 @@ export default function MisSucursalesDueno() {
     const filas = filtrados.map((p) => ({
       'N°': p.id,
       Sucursal: p.sucursales?.nombre || '—',
-      Fecha: p.fecha ? new Date(p.fecha).toLocaleDateString('es-BO') : '—',
+      'Fecha requerida': p.fecha ? new Date(`${p.fecha}T12:00:00`).toLocaleDateString('es-BO') : '—',
+      'Pedido creado': p.creado_en
+        ? new Date(p.creado_en).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' })
+        : '—',
       Unidades: p.unidades,
       'Kilos despachados': p.kilos_despachados ? parseFloat(p.kilos_despachados).toFixed(1) : '—',
       Estado: ETIQUETA_ESTADO[p.estado] || p.estado,
@@ -1618,7 +1622,7 @@ export default function MisSucursalesDueno() {
                   {[
                     { col: 'id', label: '#', align: 'left' },
                     { col: null, label: 'Sucursal', align: 'left' },
-                    { col: 'fecha', label: 'Fecha', align: 'left' },
+                    { col: 'fecha', label: 'Fecha requerida', align: 'left' },
                     { col: 'unidades', label: 'Unidades', align: 'right' },
                     { col: 'kilos', label: 'Kilos', align: 'right' },
                     { col: 'estado', label: 'Estado', align: 'left' },
@@ -1654,10 +1658,17 @@ export default function MisSucursalesDueno() {
                         </td>
                         <td className={`whitespace-nowrap px-4 py-3 ${normal}`}>{p.sucursales?.nombre || '—'}</td>
                         <td className={`px-4 py-3 ${atrasado ? 'text-red-500 font-semibold' : muted}`}>
-                          <span className="inline-flex whitespace-nowrap items-center gap-1">
-                            {p.fecha ? new Date(p.fecha).toLocaleDateString('es-BO') : '—'}
-                            {atrasado && <Clock size={12} title="Fecha requerida vencida" />}
-                          </span>
+                          <div>
+                            <span className="inline-flex whitespace-nowrap items-center gap-1">
+                              {p.fecha ? new Date(`${p.fecha}T12:00:00`).toLocaleDateString('es-BO') : '—'}
+                              {atrasado && <Clock size={12} title="Fecha requerida vencida" />}
+                            </span>
+                            {p.creado_en && (
+                              <span className={`mt-1 block whitespace-nowrap text-[10px] font-normal ${muted}`}>
+                                Creado: {new Date(p.creado_en).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' })}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className={`px-4 py-3 text-right font-semibold ${normal}`}>{p.unidades}</td>
                         <td className={`px-4 py-3 text-right font-semibold ${normal}`}>
