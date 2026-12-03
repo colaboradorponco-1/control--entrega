@@ -17,7 +17,7 @@ import PanelNotificaciones from '../../components/PanelNotificaciones';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import {
   ArrowLeft, LogOut, Sun, Moon, MapPin, Loader2, Crown, Send,
-  Boxes, AlertCircle, Search, Plus, X, ShoppingCart,
+  Boxes, AlertCircle, Search, Plus, X, ShoppingCart, PackageCheck,
   History, ChevronDown, ChevronUp, Camera, Archive, ArchiveRestore,
   Download, Copy, Clock, ChevronRight, FilterX, Truck, CheckCheck, Calendar, AlertTriangle, Eye, FileText, Video, Ban,
 } from 'lucide-react';
@@ -1690,17 +1690,35 @@ export default function MisSucursalesDueno() {
                                 ))}
                               </div>
                             )}
-                            {(() => {
+                            {['EN_PREPARACION', 'RECOGIDO'].includes(p.estado) && (() => {
                               const estimacion = obtenerEstimacionPedido(p, ahoraEstimacion);
-                              if (!estimacion) return null;
+                              const enPreparacion = p.estado === 'EN_PREPARACION';
                               return (
-                                <p className={`text-[11px] font-semibold ${
-                                  estimacion.vencida ? 'text-amber-500' : estimacion.tipo === 'preparacion' ? 'text-blue-500' : 'text-cyan-500'
+                                <div className={`rounded-lg border px-2.5 py-2 text-[11px] ${
+                                  enPreparacion
+                                    ? `border-blue-500/25 bg-blue-500/10 ${darkMode ? 'text-blue-300' : 'text-blue-800'}`
+                                    : `border-cyan-500/25 bg-cyan-500/10 ${darkMode ? 'text-cyan-300' : 'text-cyan-800'}`
                                 }`}>
-                                  {estimacion.vencida
-                                    ? `Estimación cumplida · ${estimacion.hora}`
-                                    : `${estimacion.tipo === 'preparacion' ? 'Listo' : 'Llega'} en ${estimacion.minutosRestantes} min · ${estimacion.hora}`}
-                                </p>
+                                  <p className="flex items-start gap-1.5 font-bold">
+                                    {enPreparacion
+                                      ? <PackageCheck size={14} className="mt-0.5 shrink-0" />
+                                      : <Truck size={14} className="mt-0.5 shrink-0" />}
+                                    <span>
+                                      {estimacion
+                                        ? estimacion.vencida
+                                          ? `Se cumplió la hora estimada (${estimacion.hora})`
+                                          : `${enPreparacion ? 'Planta estima que estará listo' : 'Llega aproximadamente'} en ${estimacion.minutosRestantes} min · ${estimacion.hora}`
+                                        : enPreparacion
+                                          ? 'Planta aún no informó el tiempo estimado.'
+                                          : 'Aún no se registró la hora estimada de llegada.'}
+                                    </span>
+                                  </p>
+                                  {estimacion?.vencida && (
+                                    <p className="mt-1 pl-5 text-[10px]">
+                                      {enPreparacion ? 'Planta puede actualizar la estimación o marcar el pedido listo.' : 'Puede haber demora.'}
+                                    </p>
+                                  )}
+                                </div>
                               );
                             })()}
                             {(p.estado === 'RECHAZADO' || p.estado === 'CANCELADO') && p.motivo_rechazo && (
