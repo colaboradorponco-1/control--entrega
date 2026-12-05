@@ -25,14 +25,65 @@ export const planillaRepository = {
       .gte('fecha', desde)
       .lte('fecha', hasta)
       .order('fecha', { ascending: true });
-    const camposBase = 'id, fecha, kilos, unidades, precio_por_kilo, total_monto, numero_recibo, proveedor_id, proveedores ( nombre )';
-    let { data, error } = await consultar(`${camposBase}, origen_registro`);
+    const camposBase = 'id, fecha, kilos, peso_neto_1, unidades, precio_por_kilo, total_monto, numero_recibo, proveedor_id, proveedores ( nombre )';
+    const camposBaseSinPesoNeto = 'id, fecha, kilos, unidades, precio_por_kilo, total_monto, numero_recibo, proveedor_id, proveedores ( nombre )';
+    const camposDevolucion = 'devolucion:recepcion_devoluciones ( peso_neto_1, peso_neto_2, peso_neto_final, monto_final, unidades_finales )';
+    let { data, error } = await consultar(`${camposBase}, origen_registro, ${camposDevolucion}`);
     if (error && esColumnaFaltante(error.message)) {
-      ({ data, error } = await consultar(camposBase));
+      ({ data, error } = await consultar(`${camposBase}, origen_registro, devolucion:recepcion_devoluciones ( peso_neto_devolucion, peso_neto_final, unidades_finales )`));
+    }
+    if (error && esColumnaFaltante(error.message)) {
+      ({ data, error } = await consultar(`${camposBase}, origen_registro`));
+    }
+    if (error && esColumnaFaltante(error.message)) {
+      ({ data, error } = await consultar(`${camposBaseSinPesoNeto}, origen_registro`));
+    }
+    if (error && esColumnaFaltante(error.message)) {
+      ({ data, error } = await consultar(camposBaseSinPesoNeto));
       if (!error) data = (data || []).map((compra) => ({ ...compra, origen_registro: 'PLANTA' }));
     }
     if (error) throw error;
     return data || [];
+  },
+
+  async listarPlanillasComprasArchivadas({ semanaInicio }) {
+    const { data, error } = await supabase
+      .from('planillas_compras_archivadas')
+      .select('proveedor_id, semana_inicio, archivado_en')
+      .eq('semana_inicio', semanaInicio)
+      .eq('archivado', true);
+    if (error) throw error;
+    return data || [];
+  },
+
+  async obtenerEstadoPlanillaComprasArchivada({ proveedorId, semanaInicio }) {
+    const { data, error } = await supabase
+      .from('planillas_compras_archivadas')
+      .select('archivado')
+      .eq('proveedor_id', Number(proveedorId))
+      .eq('semana_inicio', semanaInicio)
+      .eq('archivado', true)
+      .maybeSingle();
+    if (error) throw error;
+    return Boolean(data);
+  },
+
+  async archivarPlanillaCompras({ proveedorId, semanaInicio, archivar }) {
+    const { error } = await supabase.rpc('archivar_planilla_compras', {
+      p_proveedor_id: Number(proveedorId),
+      p_semana_inicio: semanaInicio,
+      p_archivar: archivar,
+    });
+    if (error) throw error;
+  },
+
+  async eliminarPlanillaComprasArchivada({ proveedorId, semanaInicio }) {
+    const { data, error } = await supabase.rpc('eliminar_planilla_compras_archivada', {
+      p_proveedor_id: Number(proveedorId),
+      p_semana_inicio: semanaInicio,
+    });
+    if (error) throw error;
+    return data;
   },
 
   async crearCompraManual({ fecha, proveedorId, numeroRecibo, kilos, unidades, precioPorKilo, creadoPor }) {
@@ -85,7 +136,7 @@ export const planillaRepository = {
   async listarVentasSucursal({ sucursalId, desde, hasta }) {
     let consultaCompleta = supabase
       .from('planilla_ventas')
-      .select('fecha, sucursal_id, unidades, transacciones, importe_bs, actualizado_en, iniciada_en, cerrada_en')
+      .select('fecha, sucursal_id, unidades, transacciones, importe_bs, actualizado_en, iniciada_en, cerrada_en, archivada_en')
       .eq('sucursal_id', Number(sucursalId));
     if (desde) consultaCompleta = consultaCompleta.gte('fecha', desde);
     if (hasta) consultaCompleta = consultaCompleta.lte('fecha', hasta);
@@ -108,7 +159,7 @@ export const planillaRepository = {
 
     let { data, error } = await supabase
       .from('planilla_ventas')
-      .select('fecha, sucursal_id, unidades, transacciones, importe_bs, actualizado_en, iniciada_en, cerrada_en')
+      .select('fecha, sucursal_id, unidades, transacciones, importe_bs, actualizado_en, iniciada_en, cerrada_en, archivada_en')
       .eq('sucursal_id', Number(sucursalId))
       .eq('fecha', fecha)
       .maybeSingle();
@@ -178,6 +229,33 @@ export const planillaRepository = {
     return data;
   },
 
+  async archivarPlanillaVentas({ sucursalId, fecha }) {
+    const { data, error } = await supabase.rpc('archivar_planilla_ventas_sucursal', {
+      p_sucursal_id: Number(sucursalId),
+      p_fecha: fecha,
+    });
+    if (error) throw error;
+    return data;
+  },
+
+  async restaurarPlanillaVentas({ sucursalId, fecha }) {
+    const { data, error } = await supabase.rpc('restaurar_planilla_ventas_sucursal', {
+      p_sucursal_id: Number(sucursalId),
+      p_fecha: fecha,
+    });
+    if (error) throw error;
+    return data;
+  },
+
+  async eliminarPlanillaVentasSucursal({ sucursalId, fecha }) {
+    const { data, error } = await supabase.rpc('eliminar_planilla_ventas_sucursal', {
+      p_sucursal_id: Number(sucursalId),
+      p_fecha: fecha,
+    });
+    if (error) throw error;
+    return data;
+  },
+
   async listarVentasCerradas({ semanaInicio }) {
     const { data, error } = await supabase
       .from('planillas_semanales_cerradas')
@@ -213,6 +291,32 @@ export const planillaRepository = {
       p_semana_inicio: semanaInicio,
     });
     if (error) throw error;
+  },
+
+  async listarPlanillasVentasArchivadas() {
+    const { data, error } = await supabase
+      .from('planillas_ventas_archivadas')
+      .select('semana_inicio, archivado_en')
+      .eq('archivado', true)
+      .order('semana_inicio', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  },
+
+  async archivarPlanillaVentasSemanal({ semanaInicio, archivar }) {
+    const { error } = await supabase.rpc('archivar_planilla_ventas', {
+      p_semana_inicio: semanaInicio,
+      p_archivar: archivar,
+    });
+    if (error) throw error;
+  },
+
+  async eliminarPlanillaVentas({ semanaInicio }) {
+    const { data, error } = await supabase.rpc('eliminar_planilla_ventas', {
+      p_semana_inicio: semanaInicio,
+    });
+    if (error) throw error;
+    return data;
   },
 
   async listarEntregas({ desde, hasta }) {
@@ -270,40 +374,6 @@ export const planillaRepository = {
     });
     if (error) throw error;
     return data || [];
-  },
-
-  async obtenerFechaInicioInventarioAvicola() {
-    const { data, error } = await supabase.rpc('obtener_fecha_inicio_inventario_avicola');
-    if (error) throw error;
-    return data || null;
-  },
-
-  async listarInventarioPorAvicola({ desde, hasta }) {
-    const { data, error } = await supabase.rpc('listar_inventario_por_avicola', {
-      p_desde: desde,
-      p_hasta: hasta,
-    });
-    if (error) throw error;
-    return data || [];
-  },
-
-  async iniciarInventarioPorAvicola({ fechaInicio, saldos }) {
-    const { error } = await supabase.rpc('iniciar_inventario_por_avicola', {
-      p_fecha_inicio: fechaInicio,
-      p_saldos: saldos,
-    });
-    if (error) throw error;
-  },
-
-  async obtenerInventarioGlobalActual() {
-    const { data, error } = await supabase
-      .from('control_inventario_diario')
-      .select('fecha, kilos_saldo, unidades_saldo')
-      .order('fecha', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (error) throw error;
-    return data || null;
   },
 
   async registrarAjusteInventarioPlanta({ fecha, ajusteKilos, ajusteUnidades, motivo }) {

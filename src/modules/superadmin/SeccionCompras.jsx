@@ -1,11 +1,10 @@
-import { formatoBs, formatoNumero } from './planillaUtils';
-import { Archive, FileSpreadsheet, Plus, RotateCcw } from 'lucide-react';
+import { formatoBs, formatoNumero, valoresCompraEfectivos } from './planillaUtils';
+import { Archive, FileSpreadsheet, Loader2, Plus, RotateCcw, Trash2 } from 'lucide-react';
 
 const COMPRAS_VACIAS = [];
-const PROVEEDORES_VACIOS = [];
 
 const METRICAS = [
-  { campo: 'kilos', etiqueta: 'Kg.', decimales: 2 },
+  { campo: 'kilos', etiqueta: 'Peso neto (kg)', decimales: 2 },
   { campo: 'precio', etiqueta: 'Precio (Bs/kg)', decimales: 2, dinero: true },
   { campo: 'unidades', etiqueta: 'Ud.', decimales: 0 },
   { campo: 'total', etiqueta: 'Total (Bs)', decimales: 2, dinero: true },
@@ -16,9 +15,9 @@ export default function SeccionCompras({
   reporte,
   compras = COMPRAS_VACIAS,
   proveedores,
-  proveedoresPersonales = PROVEEDORES_VACIOS,
-  mostrarPersonales = false,
-  onMostrarPersonales,
+  proveedoresArchivados,
+  mostrarArchivadas,
+  onMostrarArchivadas,
   filtroProveedor,
   onFiltroProveedor,
   oscuro,
@@ -27,7 +26,9 @@ export default function SeccionCompras({
   acciones,
   onIniciar,
   onEditarPlanilla,
-  onArchivarPersonal,
+  onArchivar,
+  onRestaurar,
+  onEliminar,
   procesando = false,
 }) {
   const borde = oscuro ? 'border-slate-800' : 'border-gray-200';
@@ -45,7 +46,7 @@ export default function SeccionCompras({
       <header className={`flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 ${borde}`}>
         <div>
           <h2 className={`text-base font-black ${texto}`}>1. Registro de Compras por Proveedor</h2>
-          <p className={`mt-0.5 text-xs ${muted}`}>Las recepciones de planta aparecen automáticamente; el superadministrador también puede agregar o corregir recibos manualmente.</p>
+          <p className={`mt-0.5 text-xs ${muted}`}>Las recepciones muestran el peso neto y las unidades finales cuando se confirma una devolución. También puedes agregar o corregir recibos manualmente.</p>
         </div>
         <div className="flex w-full flex-col gap-3 lg:w-auto lg:flex-row lg:items-center lg:justify-end">
           <div className="flex flex-wrap items-center gap-2">
@@ -56,7 +57,7 @@ export default function SeccionCompras({
                 onChange={(evento) => onFiltroProveedor(evento.target.value)}
                 className={`rounded-lg border px-2.5 py-2 text-xs ${oscuro ? 'border-slate-700 bg-slate-950 text-white' : 'border-gray-300 bg-white text-gray-900'}`}
               >
-                <option value="todos">Todos con datos</option>
+                <option value="todos">{mostrarArchivadas ? 'Todos archivados' : 'Todos con datos'}</option>
                 {proveedores.map((proveedor) => (
                   <option key={proveedor.id} value={proveedor.id}>{proveedor.nombre}</option>
                 ))}
@@ -65,18 +66,16 @@ export default function SeccionCompras({
             <label className={`flex items-center gap-2 text-xs font-semibold ${muted}`}>
               Vista
               <select
-                value={mostrarPersonales ? 'personales' : 'activas'}
-                onChange={(evento) => {
-                  onMostrarPersonales(evento.target.value === 'personales');
-                }}
+                value={mostrarArchivadas ? 'archivadas' : 'activas'}
+                onChange={(evento) => onMostrarArchivadas(evento.target.value === 'archivadas')}
                 className={`rounded-lg border px-2.5 py-2 text-xs ${oscuro ? 'border-slate-700 bg-slate-950 text-white' : 'border-gray-300 bg-white text-gray-900'}`}
               >
                 <option value="activas">Activas</option>
-                <option value="personales">Mi papelera ({proveedoresPersonales.length})</option>
+                <option value="archivadas">Archivadas ({proveedoresArchivados.length})</option>
               </select>
             </label>
           </div>
-          {!mostrarPersonales && (
+          {!mostrarArchivadas && (
             <div className="flex flex-wrap items-center gap-2 lg:border-l lg:border-slate-700 lg:pl-3">
               <button
                 type="button"
@@ -91,19 +90,28 @@ export default function SeccionCompras({
         </div>
       </header>
 
-      {mostrarPersonales ? (
-        proveedoresPersonales.length === 0 ? (
-          <p className={`px-4 py-6 text-sm ${muted}`}>No tienes planillas de compras ocultas para esta semana.</p>
+      {mostrarArchivadas ? (
+        proveedoresArchivados.length === 0 ? (
+          <p className={`px-4 py-6 text-sm ${muted}`}>No hay planillas archivadas para esta semana.</p>
         ) : (
           <div className="overflow-x-auto p-3 md:p-4">
-            <table className="w-full min-w-[600px] text-sm">
+            <table className="w-full min-w-[760px] text-sm">
               <thead className={cabecera}>
-                <tr>{['Proveedor', 'Semana', 'Recibos', 'Total (Bs)', 'Acción'].map((titulo) => <th key={titulo} className="px-3 py-2 text-left font-semibold">{titulo}</th>)}</tr>
+                <tr>
+                  {['Proveedor', 'Semana', 'Recibos', 'Total (Bs)', 'Acciones'].map((titulo) => (
+                    <th key={titulo} className="px-3 py-2 text-left font-semibold">{titulo}</th>
+                  ))}
+                </tr>
               </thead>
               <tbody className={texto}>
-                {proveedoresPersonales.map((planilla) => {
-                  const recibos = compras.filter((compra) => String(compra.proveedor_id) === String(planilla.proveedor_id));
-                  const total = recibos.reduce((suma, compra) => suma + Number(compra.total_monto ?? Number(compra.kilos || 0) * Number(compra.precio_por_kilo || 0)), 0);
+                {proveedoresArchivados.map((planilla) => {
+                  const recibos = compras.filter(
+                    (compra) => String(compra.proveedor_id) === String(planilla.proveedor_id),
+                  );
+                  const total = recibos.reduce(
+                    (suma, compra) => suma + valoresCompraEfectivos(compra).total,
+                    0,
+                  );
                   return (
                     <tr key={`${planilla.proveedor_id}|${planilla.semana_inicio}`} className={`border-t ${borde}`}>
                       <td className="px-3 py-2 font-semibold">{planilla.nombre}</td>
@@ -111,9 +119,24 @@ export default function SeccionCompras({
                       <td className="px-3 py-2">{recibos.length}</td>
                       <td className="px-3 py-2">{formatoBs(total)}</td>
                       <td className="px-3 py-2">
-                        <button type="button" onClick={() => onArchivarPersonal(planilla, false)} disabled={procesando} className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 disabled:opacity-50">
-                          <RotateCcw size={13} /> Restaurar para mí
-                        </button>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onRestaurar(planilla)}
+                            disabled={procesando}
+                            className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 px-2.5 py-1.5 text-xs font-semibold text-cyan-600 hover:bg-cyan-500/10"
+                          >
+                            <RotateCcw size={13} /> Restaurar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onEliminar(planilla)}
+                            disabled={procesando}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 px-2.5 py-1.5 text-xs font-semibold text-red-500 hover:bg-red-500/10"
+                          >
+                            <Trash2 size={13} /> Eliminar
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -143,15 +166,17 @@ export default function SeccionCompras({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onArchivarPersonal({
+                    onClick={() => onArchivar({
                       proveedor_id: proveedor.id,
                       semana_inicio: semanaInicio,
-                    }, true)}
+                    })}
                     disabled={procesando}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold disabled:cursor-wait disabled:opacity-60 ${borde} ${muted} hover:bg-slate-500/10`}
-                    title="Ocultar solo para mí"
                   >
-                    <Archive size={14} /> Ocultar para mí
+                    {procesando
+                      ? <Loader2 size={14} className="animate-spin" />
+                      : <Archive size={14} />}
+                    {procesando ? 'Archivando...' : 'Archivar'}
                   </button>
                 </div>
               </div>
@@ -258,28 +283,31 @@ export default function SeccionCompras({
             <table className="w-full min-w-[760px] text-sm">
               <thead className={cabecera}>
                 <tr>
-                  {['Fecha', 'Proveedor', 'N. recibo', 'Kg.', 'Unidades', 'Precio/kg', 'Total', 'Origen'].map((titulo) => (
+                  {['Fecha', 'Proveedor', 'N. recibo', 'Peso neto (kg)', 'Unidades finales', 'Precio/kg', 'Pago final', 'Origen'].map((titulo) => (
                     <th key={titulo} className="px-3 py-2 text-left font-semibold">{titulo}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className={texto}>
-                {compras.map((compra) => (
-                  <tr key={compra.id} className={`border-t ${borde}`}>
-                    <td className="px-3 py-2">{formatoFecha(compra.fecha)}</td>
-                    <td className="px-3 py-2">{compra.proveedores?.nombre || 'Sin proveedor'}</td>
-                    <td className="px-3 py-2">{compra.numero_recibo}</td>
-                    <td className="px-3 py-2">{formatoNumero(compra.kilos)}</td>
-                    <td className="px-3 py-2">{formatoNumero(compra.unidades, 0)}</td>
-                    <td className="px-3 py-2">{formatoBs(compra.precio_por_kilo)}</td>
-                    <td className="px-3 py-2">{formatoBs(compra.total_monto)}</td>
-                    <td className="px-3 py-2">
-                      {compra.origen_registro === 'MANUAL'
-                        ? 'Manual'
-                        : compra.origen_registro === 'CORREGIDO' ? 'Corregido' : 'Planta'}
-                    </td>
-                  </tr>
-                ))}
+                {compras.map((compra) => {
+                  const valores = valoresCompraEfectivos(compra);
+                  return (
+                    <tr key={compra.id} className={`border-t ${borde}`}>
+                      <td className="px-3 py-2">{formatoFecha(compra.fecha)}</td>
+                      <td className="px-3 py-2">{compra.proveedores?.nombre || 'Sin proveedor'}</td>
+                      <td className="px-3 py-2">{compra.numero_recibo}</td>
+                      <td className="px-3 py-2">{formatoNumero(valores.kilos)}</td>
+                      <td className="px-3 py-2">{formatoNumero(valores.unidades, 0)}</td>
+                      <td className="px-3 py-2">{formatoBs(compra.precio_por_kilo)}</td>
+                      <td className="px-3 py-2">{formatoBs(valores.total)}</td>
+                      <td className="px-3 py-2">
+                        {compra.origen_registro === 'MANUAL'
+                          ? 'Manual'
+                          : compra.origen_registro === 'CORREGIDO' ? 'Corregido' : 'Planta'}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

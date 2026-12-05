@@ -46,6 +46,17 @@ export function rangoSemana(inicio) {
   return `${inicio.toLocaleDateString('es-BO', opciones)} - ${fin.toLocaleDateString('es-BO', opciones)}`;
 }
 
+export function valoresCompraEfectivos(compra) {
+  const devolucion = Array.isArray(compra.devolucion)
+    ? compra.devolucion[0]
+    : compra.devolucion;
+  return {
+    kilos: Number(devolucion?.peso_neto_final ?? devolucion?.peso_neto_1 ?? compra.peso_neto_1 ?? compra.kilos ?? 0),
+    unidades: Number(devolucion?.unidades_finales ?? compra.unidades ?? 0),
+    total: Number(devolucion?.monto_final ?? compra.total_monto ?? 0),
+  };
+}
+
 export function construirReporteCompras(compras, proveedores, dias) {
   const movimientos = new Map();
 
@@ -58,9 +69,10 @@ export function construirReporteCompras(compras, proveedores, dias) {
       total: 0,
       recibos: [],
     };
-    movimiento.kilos += Number(compra.kilos || 0);
-    movimiento.unidades += Number(compra.unidades || 0);
-    movimiento.total += Number(compra.total_monto || 0);
+    const valores = valoresCompraEfectivos(compra);
+    movimiento.kilos += valores.kilos;
+    movimiento.unidades += valores.unidades;
+    movimiento.total += valores.total;
     if (compra.numero_recibo) movimiento.recibos.push(compra.numero_recibo);
     fechas.set(compra.fecha, movimiento);
     movimientos.set(proveedorId, fechas);

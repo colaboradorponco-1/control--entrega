@@ -12,8 +12,8 @@ import FotosObservaciones from '../../components/FotosObservaciones';
 import { exportarAExcel, exportarAPDF } from '../../utils/exportUtils';
 import {
   Archive, ArchiveRestore, ArrowLeft, CalendarDays, CheckCircle, Download,
-  AlertCircle, DollarSign, Eye, FileText, Hash, LogOut, Moon, PackagePlus,
-  Printer, Scale, Search, ShoppingCart, Sun, User,
+  AlertCircle, DollarSign, Eye, FileText, LogOut, Moon, PackagePlus,
+  Printer, RotateCcw, Search, ShoppingCart, Sun, User, X,
 } from 'lucide-react';
 
 const fechaLocal = () => {
@@ -42,6 +42,36 @@ const fechaBonita = (valor) => (
   valor ? new Date(`${valor}T12:00:00`).toLocaleDateString('es-BO') : '—'
 );
 
+const textoDetalleLotes = (detalleLotes, separador = '\n') => (
+  Array.isArray(detalleLotes) && detalleLotes.length
+    ? detalleLotes.map((lote, indice) => (
+      `Lote ${indice + 1}: ${lote?.cajas == null ? '' : `${Number(lote.cajas) || 0} cajas · `}${Number(lote?.unidades) || 0} u · ${(Number(lote?.kilos) || 0).toFixed(2)} kg`
+    )).join(separador)
+    : 'Sin desglose disponible'
+);
+
+const obtenerDevolucion = (row) => (
+  Array.isArray(row?.devolucion) ? row.devolucion[0] || null : row?.devolucion || null
+);
+
+const obtenerPesoNeto2 = (devolucion) => Number(
+  devolucion?.peso_neto_2 ?? devolucion?.peso_neto_devolucion ?? 0
+);
+
+const obtenerMontoFinal = (row, devolucion) => (
+  devolucion?.monto_final == null && devolucion?.peso_neto_final != null
+    ? Number((Number(devolucion.peso_neto_final) * Number(row.precio_por_kilo)).toFixed(2))
+    : devolucion?.monto_final
+);
+
+const textoFormulaPesoNeto = (row, devolucion) => {
+  if (!devolucion) return 'Pendiente';
+  const pesoNeto1 = Number(devolucion.peso_neto_1 ?? row.peso_neto_1);
+  const pesoNeto2 = obtenerPesoNeto2(devolucion);
+  const pesoNetoFinal = Number(devolucion.peso_neto_final);
+  return `${pesoNeto1.toFixed(2)} - ${pesoNeto2.toFixed(2)} = ${pesoNetoFinal.toFixed(2)} kg`;
+};
+
 export default function RecepcionPollo() {
   const navigate = useNavigate();
   const [parametrosUrl] = useSearchParams();
@@ -49,6 +79,9 @@ export default function RecepcionPollo() {
   const { darkMode, toggleTheme } = useTheme();
   const rol = perfil?.roles?.nombre;
   const puedeRegistrar = rol === 'operador_planta';
+  const puedeGestionarDevoluciones = [
+    'operador_planta', 'administrador', 'superadministrador', 'superadmin',
+  ].includes(rol);
   const [proveedores, setProveedores] = useState([]);
   const [historial, setHistorial] = useState([]);
   const [cargando, setCargando] = useState(false);
@@ -63,13 +96,12 @@ export default function RecepcionPollo() {
 
   const [proveedorId, setProveedorId] = useState('');
   const [numeroRecibo, setNumeroRecibo] = useState('');
-  const [kilos, setKilos] = useState('');
-  const [unidades, setUnidades] = useState('');
   const [precioPorKilo, setPrecioPorKilo] = useState('');
   const [entregadoPor, setEntregadoPor] = useState('');
   const [recibidoPor, setRecibidoPor] = useState('');
   const [observaciones, setObservaciones] = useState('');
   const [cantidadLotes, setCantidadLotes] = useState('');
+  const [detalleLotes, setDetalleLotes] = useState([]);
 
   // Evidencia del lote y las firmas de entrega y recepción.
   const [fotosLote, setFotosLote] = useState([]);
@@ -78,6 +110,71 @@ export default function RecepcionPollo() {
   const [formularioReset, setFormularioReset] = useState(0);
   const [fotosExtra, setFotosExtra] = useState([]);
   const [viendo, setViendo] = useState(null);
+  const [devolucionSeleccionada, setDevolucionSeleccionada] = useState(null);
+  const [formDevolucion, setFormDevolucion] = useState({
+    unidades: '',
+    kilos: '',
+    cajas: '',
+  });
+  const [procesandoDevolucionId, setProcesandoDevolucionId] = useState(null);
+
+  const calculoDevolucion = useMemo(() => {
+    if (
+      !devolucionSeleccionada
+      || formDevolucion.unidades === ''
+      || formDevolucion.kilos === ''
+      || formDevolucion.cajas === ''
+    ) return null;
+
+    const unidadesDevueltas = Number(formDevolucion.unidades);
+    const kilosDevueltos = Number(formDevolucion.kilos);
+    const cajasDevueltas = Number(formDevolucion.cajas);
+    const netoDevolucion = Number((kilosDevueltos - (cajasDevueltas * 2)).toFixed(2));
+    const netoOriginal = Number(devolucionSeleccionada.peso_neto_1 || 0);
+    const netoFinal = Number((netoOriginal - netoDevolucion).toFixed(2));
+
+    return {
+      pesoNeto1: netoOriginal,
+      pesoNeto2: netoDevolucion,
+      pesoNetoFinal: netoFinal,
+      montoFinal: Number((netoFinal * Number(devolucionSeleccionada.precio_por_kilo || 0)).toFixed(2)),
+      unidadesFinales: Number(devolucionSeleccionada.unidades) - unidadesDevueltas,
+    };
+  }, [devolucionSeleccionada, formDevolucion]);
+  const devolucionFormValido = Boolean(
+    devolucionSeleccionada
+    && calculoDevolucion
+    && Number.isInteger(Number(formDevolucion.unidades))
+    && Number(formDevolucion.unidades) > 0
+    && Number(formDevolucion.unidades) <= Number(devolucionSeleccionada.unidades)
+    && Number.isFinite(Number(formDevolucion.kilos))
+    && Number(formDevolucion.kilos) > 0
+    && Number(formDevolucion.kilos) <= Number(devolucionSeleccionada.kilos)
+    && Number.isInteger(Number(formDevolucion.cajas))
+    && Number(formDevolucion.cajas) >= 0
+    && Number(formDevolucion.cajas) <= Number(devolucionSeleccionada.total_cajas)
+    && calculoDevolucion.pesoNeto2 > 0
+    && calculoDevolucion.pesoNeto2 <= Number(devolucionSeleccionada.peso_neto_1)
+    && calculoDevolucion.pesoNetoFinal >= 0
+    && calculoDevolucion.unidadesFinales >= 0
+  );
+
+  const cajas = useMemo(
+    () => detalleLotes.reduce((total, lote) => total + (Number(lote.cajas) || 0), 0),
+    [detalleLotes]
+  );
+  const unidades = useMemo(
+    () => detalleLotes.reduce((total, lote) => total + (Number(lote.unidades) || 0), 0),
+    [detalleLotes]
+  );
+  const kilos = useMemo(
+    () => Number(detalleLotes.reduce((total, lote) => total + (Number(lote.kilos) || 0), 0).toFixed(2)),
+    [detalleLotes]
+  );
+  const pesoNeto1 = useMemo(
+    () => Number((kilos - (cajas * 2)).toFixed(2)),
+    [cajas, kilos]
+  );
 
   const cargarDatos = useCallback(async () => {
     if (fechaDesde && fechaHasta && fechaDesde > fechaHasta) {
@@ -126,14 +223,14 @@ export default function RecepcionPollo() {
 
   useEffect(() => {
     if (mensaje?.tipo !== 'exito') return undefined;
-    const t = setTimeout(() => setMensaje(null), 5000);
+    const t = setTimeout(() => setMensaje(null), mensaje.duracionMs || 5000);
     return () => clearTimeout(t);
   }, [mensaje]);
 
   const total = useMemo(() => {
-    const k = parseFloat(kilos);
-    const p = parseFloat(precioPorKilo);
-    if (Number.isNaN(k) || Number.isNaN(p)) return null;
+    const k = Number(kilos);
+    const p = Number(precioPorKilo);
+    if (!Number.isFinite(k) || k <= 0 || !Number.isFinite(p) || p <= 0) return null;
     return (k * p).toFixed(2);
   }, [kilos, precioPorKilo]);
 
@@ -152,18 +249,42 @@ export default function RecepcionPollo() {
   const limpiarFormulario = () => {
     setProveedorId('');
     setNumeroRecibo('');
-    setKilos('');
-    setUnidades('');
     setPrecioPorKilo('');
     setEntregadoPor('');
     setRecibidoPor(perfil?.nombre_completo || '');
     setObservaciones('');
     setCantidadLotes('');
+    setDetalleLotes([]);
     setFotosLote([]);
     setFirmaEntrega(null);
     setFirmaRecepcion(null);
     setFotosExtra([]);
     setFormularioReset((version) => version + 1);
+  };
+
+  const cambiarCantidadLotes = (valor) => {
+    setCantidadLotes(valor);
+    const cantidad = Number(valor);
+    if (!Number.isInteger(cantidad) || cantidad < 1) {
+      setDetalleLotes([]);
+      return;
+    }
+
+    setDetalleLotes((actuales) => Array.from(
+      { length: cantidad },
+      (_, indice) => actuales[indice] || {
+        id: crypto.randomUUID(),
+        cajas: '',
+        unidades: '',
+        kilos: '',
+      }
+    ));
+  };
+
+  const cambiarDetalleLote = (indice, campo, valor) => {
+    setDetalleLotes((actuales) => actuales.map((lote, actual) => (
+      actual === indice ? { ...lote, [campo]: valor } : lote
+    )));
   };
 
   const handleSubmit = async (e) => {
@@ -179,25 +300,42 @@ export default function RecepcionPollo() {
       return;
     }
 
-    const unidadesNumero = Number(unidades);
-    const kilosNumero = Number(kilos);
     const precioNumero = Number(precioPorKilo);
     const cantidadLotesNumero = Number(cantidadLotes);
 
-    if (!Number.isInteger(unidadesNumero) || unidadesNumero < 1) {
-      setMensaje({ tipo: 'error', texto: 'Las unidades deben ser un número entero mayor a cero' });
+    if (!Number.isInteger(cantidadLotesNumero) || cantidadLotesNumero < 1) {
+      setMensaje({ tipo: 'error', texto: 'Escribe cuántos lotes llegan' });
       return;
     }
-    if (!Number.isFinite(kilosNumero) || kilosNumero <= 0) {
-      setMensaje({ tipo: 'error', texto: 'Los kilos deben ser mayores a cero' });
+    if (detalleLotes.length !== cantidadLotesNumero) {
+      setMensaje({ tipo: 'error', texto: 'Genera el detalle de todos los lotes antes de guardar' });
+      return;
+    }
+    const loteInvalido = detalleLotes.findIndex((lote) => (
+      !Number.isInteger(Number(lote.cajas))
+      || Number(lote.cajas) < 1
+      || !Number.isInteger(Number(lote.unidades))
+      || Number(lote.unidades) < 1
+      || !Number.isFinite(Number(lote.kilos))
+      || Number(lote.kilos) <= 0
+    ));
+    if (loteInvalido !== -1) {
+      setMensaje({
+        tipo: 'error',
+        texto: `Completa cajas, unidades y kilos válidos para el lote ${loteInvalido + 1}`,
+      });
       return;
     }
     if (!Number.isFinite(precioNumero) || precioNumero <= 0) {
       setMensaje({ tipo: 'error', texto: 'El precio por kilo debe ser mayor a cero' });
       return;
     }
-    if (!Number.isInteger(cantidadLotesNumero) || cantidadLotesNumero < 1) {
-      setMensaje({ tipo: 'error', texto: 'Escribe cuántos lotes llegan' });
+
+    const unidadesNumero = detalleLotes.reduce((suma, lote) => suma + Number(lote.unidades), 0);
+    const kilosNumero = Number(detalleLotes.reduce((suma, lote) => suma + Number(lote.kilos), 0).toFixed(2));
+    const cajasNumero = detalleLotes.reduce((suma, lote) => suma + Number(lote.cajas), 0);
+    if (Number((kilosNumero - (cajasNumero * 2)).toFixed(2)) <= 0) {
+      setMensaje({ tipo: 'error', texto: 'El Peso Neto 1 debe ser mayor a cero después de descontar la tara de las cajas' });
       return;
     }
 
@@ -238,6 +376,11 @@ export default function RecepcionPollo() {
         unidades: unidadesNumero,
         precio_por_kilo: precioNumero,
         cantidadLotes: cantidadLotesNumero,
+        detalleLotes: detalleLotes.map((lote) => ({
+          cajas: Number(lote.cajas),
+          unidades: Number(lote.unidades),
+          kilos: Number(Number(lote.kilos).toFixed(2)),
+        })),
         observaciones: observaciones.trim(),
         entregado_por: entregadoPor.trim(),
         recibido_por: recibidoPor.trim(),
@@ -267,6 +410,69 @@ export default function RecepcionPollo() {
     }
   };
 
+  const confirmarDevolucion = async (row, datos, cerrarModal = false) => {
+    if (procesandoDevolucionId === row.id) return;
+    setMensaje(null);
+    setProcesandoDevolucionId(row.id);
+
+    try {
+      const devolucion = await recepcionRepository.confirmarDevolucion(row.id, datos);
+      setHistorial((actual) => actual.map((registro) => (
+        registro.id === row.id ? { ...registro, devolucion } : registro
+      )));
+      if (cerrarModal) setDevolucionSeleccionada(null);
+      const pagoFinal = obtenerMontoFinal(row, devolucion);
+      setMensaje({
+        tipo: 'exito',
+        texto: datos.modo === 'SIN_DEVOLUCIONES'
+          ? `Recibo ${row.numero_recibo}: ${Number(devolucion.peso_neto_1).toFixed(2)} - ${Number(devolucion.peso_neto_2).toFixed(2)} = ${Number(devolucion.peso_neto_final).toFixed(2)} kg. Pago final: Bs ${Number(pagoFinal).toFixed(2)}.`
+          : `Devolución guardada: ${Number(devolucion.peso_neto_1).toFixed(2)} - ${Number(devolucion.peso_neto_2).toFixed(2)} = ${Number(devolucion.peso_neto_final).toFixed(2)} kg. Pago final: Bs ${Number(pagoFinal).toFixed(2)}.`,
+        duracionMs: 7000,
+      });
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo guardar la devolución.' });
+    } finally {
+      setProcesandoDevolucionId(null);
+    }
+  };
+
+  const abrirModalDevolucion = (row) => {
+    setMensaje(null);
+    setFormDevolucion({ unidades: '', kilos: '', cajas: '' });
+    setDevolucionSeleccionada(row);
+  };
+
+  const guardarDevolucionModal = async (e) => {
+    e.preventDefault();
+    if (!devolucionSeleccionada) return;
+
+    const unidadesDevueltas = Number(formDevolucion.unidades);
+    const kilosDevueltos = Number(formDevolucion.kilos);
+    const cajasDevueltas = Number(formDevolucion.cajas);
+    if (
+      formDevolucion.unidades === ''
+      || !Number.isInteger(unidadesDevueltas)
+      || formDevolucion.kilos === ''
+      || !Number.isFinite(kilosDevueltos)
+      || formDevolucion.cajas === ''
+      || !Number.isInteger(cajasDevueltas)
+    ) {
+      setMensaje({ tipo: 'error', texto: 'Completa unidades, kilos y cajas devueltas con valores válidos.' });
+      return;
+    }
+    if (!devolucionFormValido) {
+      setMensaje({ tipo: 'error', texto: 'Verifica los límites de unidades, kilos y cajas, y que los pesos netos no sean negativos.' });
+      return;
+    }
+
+    await confirmarDevolucion(devolucionSeleccionada, {
+      modo: 'CON_DEVOLUCIONES',
+      unidades_devueltas: unidadesDevueltas,
+      kilos_devueltos: kilosDevueltos,
+      cajas_devueltas: cajasDevueltas,
+    }, true);
+  };
+
   const imprimirRecepcion = async (row) => {
     const ventana = window.open('', '_blank', 'width=800,height=700');
     if (!ventana) {
@@ -283,15 +489,27 @@ export default function RecepcionPollo() {
         row.firma_recepcion_url ? recepcionRepository.verEvidencia(row.firma_recepcion_url) : null,
       ]);
       const proveedor = row.proveedores?.nombre || 'Sin proveedor';
+      const devolucion = obtenerDevolucion(row);
       const detalles = [
         ['Recibo', row.numero_recibo],
         ['Fecha', fechaBonita(row.fecha)],
         ['Proveedor', proveedor],
         ['Cantidad de lotes', row.cantidad_lotes],
+        ['Detalle por lote', textoDetalleLotes(row.detalle_lotes)],
+        ['Cajas totales', row.total_cajas ?? '—'],
         ['Unidades', `${row.unidades} u`],
-        ['Kilos', `${row.kilos} kg`],
+        ['Kilos brutos', `${row.kilos} kg`],
+        ['Peso Neto 1', row.peso_neto_1 == null ? '—' : `${row.peso_neto_1} kg`],
+        ['Estado de devolución', devolucion?.estado_devolucion?.replaceAll('_', ' ') || 'Pendiente'],
+        ['Unidades devueltas', devolucion?.unidades_devueltas ?? '—'],
+        ['Kilos devueltos', devolucion?.kilos_devueltos == null ? '—' : `${devolucion.kilos_devueltos} kg`],
+        ['Cajas devueltas', devolucion?.cajas_devueltas ?? '—'],
+        ['Peso Neto 2', devolucion ? `${obtenerPesoNeto2(devolucion).toFixed(2)} kg` : 'Pendiente'],
+        ['Unidades Reales Finales', devolucion?.unidades_finales ?? '—'],
+        ['Fórmula de peso neto final', textoFormulaPesoNeto(row, devolucion)],
         ['Precio por kilo', `Bs ${row.precio_por_kilo}`],
-        ['Total', `Bs ${row.total_monto}`],
+        ['Monto original', `Bs ${row.total_monto}`],
+        ['Pago final', devolucion ? `Bs ${Number(obtenerMontoFinal(row, devolucion)).toFixed(2)}` : 'Pendiente'],
         ['Traído por', row.entregado_por_nombre],
         ['Recibido por', row.recibido_por_nombre],
         ['Observaciones', row.observaciones],
@@ -307,6 +525,7 @@ export default function RecepcionPollo() {
           body{font-family:Arial,sans-serif;color:#111827;margin:32px}
           h1{font-size:22px;margin:0 0 6px}p{color:#4b5563;margin:0 0 24px}
           table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #d1d5db}
+          td{white-space:pre-line}
           th{width:35%;color:#374151}.total{font-weight:bold;font-size:18px}
           .firmas{display:grid;grid-template-columns:1fr 1fr;gap:32px;margin-top:48px}
           .firma{text-align:center}.firma img{display:block;width:100%;height:100px;object-fit:contain;border-bottom:1px solid #111827}
@@ -314,7 +533,7 @@ export default function RecepcionPollo() {
           @media print{body{margin:12mm}}
         </style></head><body><h1>Comprobante de ingreso de pollo</h1>
         <p>Sistema de Control Avícola · Módulo de Planta</p>
-        <table>${detalles.map(([etiqueta, valor]) => `<tr><th>${escaparHtml(etiqueta)}</th><td class="${etiqueta === 'Total' ? 'total' : ''}">${escaparHtml(valor)}</td></tr>`).join('')}</table>
+        <table>${detalles.map(([etiqueta, valor]) => `<tr><th>${escaparHtml(etiqueta)}</th><td class="${etiqueta === 'Pago final' ? 'total' : ''}">${escaparHtml(valor)}</td></tr>`).join('')}</table>
         <section class="firmas">${firmas.map(([etiqueta, url]) => `
           <div class="firma">
             ${url ? `<img src="${escaparHtml(url)}" alt="${escaparHtml(etiqueta)}">` : '<div style="height:100px;border-bottom:1px solid #111827"></div>'}
@@ -342,35 +561,53 @@ export default function RecepcionPollo() {
   };
 
   const exportarExcel = () => {
-    const filas = historialFiltrado.map((row) => ({
-      Fecha: row.fecha,
-      Recibo: row.numero_recibo,
-      Proveedor: row.proveedores?.nombre || 'Sin proveedor',
-      Lotes: Number(row.cantidad_lotes || 0),
-      Unidades: Number(row.unidades || 0),
-      Kilos: Number(row.kilos || 0),
-      'Promedio kg/unidad': Number(row.promedio_kilo_unidad || 0),
-      'Precio por kilo (Bs)': Number(row.precio_por_kilo || 0),
-      'Total (Bs)': Number(row.total_monto || 0),
-      'Traído por': row.entregado_por_nombre || '',
-      'Recibido por': row.recibido_por_nombre || '',
-      Observaciones: row.observaciones || '',
-    }));
+    const filas = historialFiltrado.map((row) => {
+      const devolucion = obtenerDevolucion(row);
+      return {
+        Fecha: row.fecha,
+        Recibo: row.numero_recibo,
+        Proveedor: row.proveedores?.nombre || 'Sin proveedor',
+        Lotes: Number(row.cantidad_lotes || 0),
+        'Detalle por lote': textoDetalleLotes(row.detalle_lotes),
+        'Cajas totales': row.total_cajas == null ? '' : Number(row.total_cajas),
+        Unidades: Number(row.unidades || 0),
+        'Kilos brutos': Number(row.kilos || 0),
+        'Peso Neto 1 (kg)': row.peso_neto_1 == null ? '' : Number(row.peso_neto_1),
+        'Estado de devolución': devolucion?.estado_devolucion?.replaceAll('_', ' ') || 'Pendiente',
+        'Unidades devueltas': devolucion?.unidades_devueltas ?? '',
+        'Kilos devueltos': devolucion?.kilos_devueltos == null ? '' : Number(devolucion.kilos_devueltos),
+        'Cajas devueltas': devolucion?.cajas_devueltas ?? '',
+        'Peso Neto 2 (kg)': devolucion ? obtenerPesoNeto2(devolucion) : '',
+        'Unidades Reales Finales': devolucion?.unidades_finales ?? '',
+        'Fórmula Peso Neto Final': textoFormulaPesoNeto(row, devolucion),
+        'Peso Neto Final (kg)': devolucion?.peso_neto_final == null ? '' : Number(devolucion.peso_neto_final),
+        'Promedio kg/unidad': Number(row.promedio_kilo_unidad || 0),
+        'Precio por kilo (Bs)': Number(row.precio_por_kilo || 0),
+        'Monto original (Bs)': Number(row.total_monto || 0),
+        'Pago final (Bs)': devolucion ? Number(obtenerMontoFinal(row, devolucion)) : '',
+        'Traído por': row.entregado_por_nombre || '',
+        'Recibido por': row.recibido_por_nombre || '',
+        Observaciones: row.observaciones || '',
+      };
+    });
     exportarAExcel(filas, 'Ingresos_Planta');
   };
 
   const exportarPdf = () => {
-    const columnas = ['Fecha', 'Recibo', 'Proveedor', 'Lotes', 'Unidades', 'Kilos', 'Precio/kg', 'Total'];
-    const filas = historialFiltrado.map((row) => [
-      fechaBonita(row.fecha),
-      row.numero_recibo,
-      row.proveedores?.nombre || 'Sin proveedor',
-      row.cantidad_lotes || 0,
-      `${row.unidades} u`,
-      `${row.kilos} kg`,
-      `Bs ${row.precio_por_kilo}`,
-      `Bs ${row.total_monto}`,
-    ]);
+    const columnas = ['Fecha', 'Recibo', 'Proveedor', 'Detalle por lote', 'Recepción y devolución', 'Precio/kg', 'Monto original', 'Pago final'];
+    const filas = historialFiltrado.map((row) => {
+      const devolucion = obtenerDevolucion(row);
+      return [
+        fechaBonita(row.fecha),
+        row.numero_recibo,
+        row.proveedores?.nombre || 'Sin proveedor',
+        textoDetalleLotes(row.detalle_lotes, ' | '),
+        `${row.total_cajas == null ? 'Cajas —' : `${row.total_cajas} cajas`} · ${row.unidades} u · Bruto ${row.kilos} kg · Neto 1 ${row.peso_neto_1 == null ? '—' : `${row.peso_neto_1} kg`} · ${devolucion ? `Fórmula ${textoFormulaPesoNeto(row, devolucion)} · Final ${devolucion.unidades_finales} u` : 'Devolución pendiente'}`,
+        `Bs ${row.precio_por_kilo}`,
+        `Bs ${row.total_monto}`,
+        devolucion ? `Bs ${Number(obtenerMontoFinal(row, devolucion)).toFixed(2)}` : 'Pendiente',
+      ];
+    });
     exportarAPDF(columnas, filas, 'Ingresos de Planta', 'Ingresos_Planta');
   };
 
@@ -411,11 +648,14 @@ export default function RecepcionPollo() {
   const muted = darkMode ? 'text-slate-400' : 'text-gray-500';
   const strong = darkMode ? 'text-white' : 'text-gray-900';
   const normal = darkMode ? 'text-slate-300' : 'text-gray-700';
-  const totalesHistorial = historialFiltrado.reduce((totales, row) => ({
-    unidades: totales.unidades + Number(row.unidades || 0),
-    kilos: totales.kilos + Number(row.kilos || 0),
-    monto: totales.monto + Number(row.total_monto || 0),
-  }), { unidades: 0, kilos: 0, monto: 0 });
+  const totalesHistorial = historialFiltrado.reduce((totales, row) => {
+    const devolucion = obtenerDevolucion(row);
+    return {
+      unidades: totales.unidades + Number(devolucion?.unidades_finales ?? row.unidades ?? 0),
+      kilos: totales.kilos + Number(devolucion?.peso_neto_final ?? row.peso_neto_1 ?? 0),
+      monto: totales.monto + Number(devolucion ? obtenerMontoFinal(row, devolucion) || 0 : 0),
+    };
+  }, { unidades: 0, kilos: 0, monto: 0 });
 
   return (
     <div className={`min-h-screen p-4 md:p-6 lg:p-8 transition-colors duration-300 ${darkMode ? 'bg-slate-950 text-slate-100' : 'bg-gray-100 text-gray-900'}`}>
@@ -535,47 +775,76 @@ export default function RecepcionPollo() {
                   min="1"
                   step="1"
                   value={cantidadLotes}
-                  onChange={(e) => setCantidadLotes(e.target.value)}
+                  onChange={(e) => cambiarCantidadLotes(e.target.value)}
                   placeholder="¿Cuántos lotes son?"
                   className={`w-full pl-11 pr-4 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 transition ${input}`}
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>Unidades</label>
-                <div className="relative">
-                  <Hash className={`absolute left-3.5 top-3.5 ${muted}`} size={18} />
-                  <input
-                    type="number"
-                    required
-                    min="1"
-                    value={unidades}
-                    onChange={(e) => setUnidades(e.target.value)}
-                    placeholder="0"
-                    className={`w-full pl-11 pr-2 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 transition ${input}`}
-                  />
+            {detalleLotes.length > 0 && (
+              <>
+                <div className="space-y-2">
+                  <p className={`text-xs font-semibold uppercase tracking-wider ${label}`}>Cajas, unidades y kilos brutos por lote</p>
+                  {detalleLotes.map((lote, indice) => (
+                    <fieldset
+                      key={lote.id}
+                      className={`rounded-xl border p-3 ${divider}`}
+                    >
+                      <legend className={`px-1 text-xs font-bold ${strong}`}>Lote {indice + 1}</legend>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <label className={`text-[11px] font-semibold uppercase tracking-wider ${label}`}>
+                          Cajas
+                          <input
+                            type="number"
+                            required
+                            min="1"
+                            step="1"
+                            value={lote.cajas}
+                            onChange={(e) => cambiarDetalleLote(indice, 'cajas', e.target.value)}
+                            placeholder="0"
+                            className={`mt-1 w-full rounded-lg border px-3 py-2.5 text-sm normal-case ${input}`}
+                          />
+                        </label>
+                        <label className={`text-[11px] font-semibold uppercase tracking-wider ${label}`}>
+                          Unidades
+                          <input
+                            type="number"
+                            required
+                            min="1"
+                            step="1"
+                            value={lote.unidades}
+                            onChange={(e) => cambiarDetalleLote(indice, 'unidades', e.target.value)}
+                            placeholder="0"
+                            className={`mt-1 w-full rounded-lg border px-3 py-2.5 text-sm normal-case ${input}`}
+                          />
+                        </label>
+                        <label className={`text-[11px] font-semibold uppercase tracking-wider ${label}`}>
+                          Kilos brutos
+                          <input
+                            type="number"
+                            required
+                            min="0.01"
+                            step="0.01"
+                            value={lote.kilos}
+                            onChange={(e) => cambiarDetalleLote(indice, 'kilos', e.target.value)}
+                            placeholder="0.00"
+                            className={`mt-1 w-full rounded-lg border px-3 py-2.5 text-sm normal-case ${input}`}
+                          />
+                        </label>
+                      </div>
+                    </fieldset>
+                  ))}
                 </div>
-              </div>
 
-              <div>
-                <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>Kilos</label>
-                <div className="relative">
-                  <Scale className={`absolute left-3.5 top-3.5 ${muted}`} size={18} />
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    min="0.1"
-                    value={kilos}
-                    onChange={(e) => setKilos(e.target.value)}
-                    placeholder="0.00"
-                    className={`w-full pl-11 pr-2 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 transition ${input}`}
-                  />
+                <div className={`grid grid-cols-2 gap-2 rounded-xl border p-3 sm:grid-cols-4 ${divider}`}>
+                  <p className={`text-xs ${muted}`}>Cajas totales: <strong className={strong}>{cajas}</strong></p>
+                  <p className={`text-xs ${muted}`}>Unidades totales: <strong className={strong}>{unidades}</strong></p>
+                  <p className={`text-xs ${muted}`}>Kilos brutos: <strong className={strong}>{kilos.toFixed(2)} kg</strong></p>
+                  <p className={`text-xs ${muted}`}>Peso Neto 1: <strong className={strong}>{pesoNeto1.toFixed(2)} kg</strong></p>
                 </div>
-              </div>
-            </div>
+              </>
+            )}
 
             <div>
               <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>Precio por Kilo (Bs)</label>
@@ -771,8 +1040,8 @@ export default function RecepcionPollo() {
               </div>
             </div>
             <p className={`mt-3 text-xs ${muted}`}>
-              {totalesHistorial.unidades} unidades · {totalesHistorial.kilos.toFixed(2)} kg · Bs {totalesHistorial.monto.toFixed(2)}
-              {' '}en los resultados filtrados. Archivar no modifica el inventario.
+              {totalesHistorial.unidades} unidades efectivas · {totalesHistorial.kilos.toFixed(2)} kg netos recibidos/finales · Bs {totalesHistorial.monto.toFixed(2)}
+              {' '}en pagos finales confirmados. Archivar no modifica el inventario.
             </p>
           </div>
           {cargandoHistorial ? (
@@ -783,30 +1052,62 @@ export default function RecepcionPollo() {
             </p>
           ) : (
             <div className={`overflow-x-auto rounded-xl border -mx-5 md:mx-0 ${divider}`}>
-              <table className="w-full text-left border-collapse min-w-[900px]">
+              <table className="w-full text-left border-collapse min-w-[1900px]">
                 <thead>
                   <tr className={`text-xs font-bold uppercase tracking-wider sticky top-0 border-b ${tableHead}`}>
                     <th className="p-3 md:p-3.5">Fecha</th>
                     <th className="p-3 md:p-3.5">Recibo</th>
                     <th className="p-3 md:p-3.5">Proveedor</th>
                     <th className="p-3 md:p-3.5">Lotes</th>
-                    <th className="p-3 md:p-3.5">Unidades</th>
-                    <th className="p-3 md:p-3.5">Kilos</th>
-                    <th className="p-3 md:p-3.5">Total</th>
+                    <th className="p-3 md:p-3.5">Detalle por lote</th>
+                    <th className="p-3 md:p-3.5">Cajas</th>
+                    <th className="p-3 md:p-3.5">Unidades recibidas</th>
+                    <th className="p-3 md:p-3.5">Unidades devueltas</th>
+                    <th className="p-3 md:p-3.5">Unidades finales</th>
+                    <th className="p-3 md:p-3.5">Kilos brutos</th>
+                    <th className="p-3 md:p-3.5">Peso Neto 1</th>
+                    <th className="p-3 md:p-3.5">Peso Neto 2</th>
+                    <th className="p-3 md:p-3.5">Fórmula Peso Neto Final</th>
+                    <th className="p-3 md:p-3.5">Estado devolución</th>
+                    <th className="p-3 md:p-3.5">Monto original</th>
+                    <th className="p-3 md:p-3.5">Pago final</th>
                     <th className="p-3 md:p-3.5">Evidencia</th>
                     <th className="p-3 md:p-3.5">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className={`divide-y text-sm ${darkMode ? 'divide-slate-800' : 'divide-gray-200'} ${normal}`}>
-                  {historialFiltrado.map((row) => (
+                  {historialFiltrado.map((row) => {
+                    const devolucion = obtenerDevolucion(row);
+                    const puedeConfirmar = puedeGestionarDevoluciones
+                      && !verArchivadasPersonales
+                      && !devolucion
+                      && Number(row.peso_neto_1) > 0;
+                    return (
                     <tr key={row.id} className={`transition ${rowHover}`}>
                       <td className="p-3 md:p-3.5">{fechaBonita(row.fecha)}</td>
                       <td className={`p-3 md:p-3.5 font-semibold ${strong}`}>{row.numero_recibo}</td>
                       <td className="p-3 md:p-3.5">{row.proveedores?.nombre || 'Sin proveedor'}</td>
                       <td className="p-3 md:p-3.5">{row.cantidad_lotes || '—'}</td>
+                      <td className="p-3 md:p-3.5">
+                        <span className={`whitespace-pre-line text-xs ${normal}`}>
+                          {textoDetalleLotes(row.detalle_lotes)}
+                        </span>
+                      </td>
+                      <td className="p-3 md:p-3.5">{row.total_cajas ?? '—'}</td>
                       <td className="p-3 md:p-3.5">{row.unidades} u</td>
+                      <td className="p-3 md:p-3.5">{devolucion?.unidades_devueltas ?? (devolucion ? 0 : '—')}</td>
+                      <td className="p-3 md:p-3.5">{devolucion?.unidades_finales ?? '—'}</td>
                       <td className="p-3 md:p-3.5">{row.kilos} kg</td>
-                      <td className="p-3 md:p-3.5 font-bold text-emerald-500">Bs {row.total_monto}</td>
+                      <td className="p-3 md:p-3.5">{row.peso_neto_1 == null ? '—' : `${row.peso_neto_1} kg`}</td>
+                      <td className="p-3 md:p-3.5">{devolucion ? `${obtenerPesoNeto2(devolucion).toFixed(2)} kg` : '—'}</td>
+                      <td className="p-3 md:p-3.5 font-semibold">{textoFormulaPesoNeto(row, devolucion)}</td>
+                      <td className="p-3 md:p-3.5">
+                        {devolucion?.estado_devolucion?.replaceAll('_', ' ') || 'Pendiente'}
+                      </td>
+                      <td className="p-3 md:p-3.5">Bs {row.total_monto}</td>
+                      <td className="p-3 md:p-3.5 font-bold text-emerald-500">
+                        {devolucion ? `Bs ${Number(obtenerMontoFinal(row, devolucion)).toFixed(2)}` : 'Pendiente'}
+                      </td>
                       <td className="p-3 md:p-3.5">
                         <div className="flex flex-wrap gap-1.5">
                           {(row.fotos_lote?.length ? row.fotos_lote : row.foto_url ? [row.foto_url] : []).map((ruta, index) => (
@@ -883,15 +1184,182 @@ export default function RecepcionPollo() {
                             </button>
                           )}
                         </div>
+                        <div className="mt-2 flex flex-col gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => confirmarDevolucion(row, { modo: 'SIN_DEVOLUCIONES' })}
+                            disabled={!puedeConfirmar || procesandoDevolucionId === row.id}
+                            title={!puedeGestionarDevoluciones
+                              ? 'No tienes permiso para confirmar devoluciones.'
+                              : Number(row.peso_neto_1) <= 0
+                                ? 'Este recibo no tiene un Peso Neto 1 válido.'
+                                : devolucion
+                                  ? 'La devolución de este recibo ya fue confirmada.'
+                                  : ''}
+                            className={`rounded-lg border px-2 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${input}`}
+                          >
+                            {procesandoDevolucionId === row.id ? 'Guardando...' : 'Sin Devoluciones'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => abrirModalDevolucion(row)}
+                            disabled={!puedeConfirmar || procesandoDevolucionId === row.id}
+                            title={!puedeGestionarDevoluciones
+                              ? 'No tienes permiso para confirmar devoluciones.'
+                              : Number(row.peso_neto_1) <= 0
+                                ? 'Este recibo no tiene un Peso Neto 1 válido.'
+                                : devolucion
+                                  ? 'La devolución de este recibo ya fue confirmada.'
+                                  : ''}
+                            className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-xs font-semibold text-amber-600 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <span className="inline-flex items-center gap-1"><RotateCcw size={12} /> Con Devoluciones</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </div>
       </div>
+
+      {devolucionSeleccionada && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && procesandoDevolucionId !== devolucionSeleccionada.id) {
+              setDevolucionSeleccionada(null);
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-devolucion-titulo"
+            className={`w-full max-w-xl rounded-2xl border p-5 shadow-2xl md:p-6 ${card}`}
+          >
+            <div className={`mb-4 flex items-start justify-between gap-3 border-b pb-3 ${divider}`}>
+              <div>
+                <h2 id="modal-devolucion-titulo" className={`text-lg font-bold ${strong}`}>Registrar devolución</h2>
+                <p className={`mt-1 text-sm ${muted}`}>
+                  Recibo {devolucionSeleccionada.numero_recibo} · Peso Neto 1 original:{' '}
+                  {Number(devolucionSeleccionada.peso_neto_1).toFixed(2)} kg
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDevolucionSeleccionada(null)}
+                disabled={procesandoDevolucionId === devolucionSeleccionada.id}
+                aria-label="Cerrar modal de devolución"
+                className={`rounded-lg border p-2 disabled:opacity-40 ${input}`}
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <form onSubmit={guardarDevolucionModal} className="space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className={`text-xs font-semibold uppercase tracking-wide ${label}`}>
+                  Unidades devueltas
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    max={devolucionSeleccionada.unidades}
+                    step="1"
+                    value={formDevolucion.unidades}
+                    onChange={(event) => setFormDevolucion((actual) => ({ ...actual, unidades: event.target.value }))}
+                    className={`mt-1 w-full rounded-lg border px-3 py-2.5 text-sm normal-case ${input}`}
+                  />
+                </label>
+                <label className={`text-xs font-semibold uppercase tracking-wide ${label}`}>
+                  Kilos devueltos
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    max={devolucionSeleccionada.kilos}
+                    step="0.01"
+                    value={formDevolucion.kilos}
+                    onChange={(event) => setFormDevolucion((actual) => ({ ...actual, kilos: event.target.value }))}
+                    className={`mt-1 w-full rounded-lg border px-3 py-2.5 text-sm normal-case ${input}`}
+                  />
+                </label>
+                <label className={`text-xs font-semibold uppercase tracking-wide ${label}`}>
+                  Cajas devueltas
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    max={devolucionSeleccionada.total_cajas}
+                    step="1"
+                    value={formDevolucion.cajas}
+                    onChange={(event) => setFormDevolucion((actual) => ({ ...actual, cajas: event.target.value }))}
+                    className={`mt-1 w-full rounded-lg border px-3 py-2.5 text-sm normal-case ${input}`}
+                  />
+                </label>
+              </div>
+
+              <div className={`grid grid-cols-1 gap-3 rounded-xl border p-4 sm:grid-cols-2 ${divider}`}>
+                <p className={`text-xs ${muted}`}>
+                  Fórmula del Peso Neto Final
+                  <strong className={`mt-1 block text-base ${strong}`}>
+                    {calculoDevolucion
+                      ? `${calculoDevolucion.pesoNeto1.toFixed(2)} - ${calculoDevolucion.pesoNeto2.toFixed(2)} = ${calculoDevolucion.pesoNetoFinal.toFixed(2)} kg`
+                      : '—'}
+                  </strong>
+                </p>
+                <p className={`text-xs ${muted}`}>
+                  Peso Neto 2 (devolución)
+                  <strong className={`mt-1 block text-base ${strong}`}>
+                    {calculoDevolucion ? `${calculoDevolucion.pesoNeto2.toFixed(2)} kg` : '—'}
+                  </strong>
+                </p>
+                <p className={`text-xs ${muted}`}>
+                  Pago final
+                  <strong className={`mt-1 block text-base ${strong}`}>
+                    {calculoDevolucion ? `Bs ${calculoDevolucion.montoFinal.toFixed(2)}` : '—'}
+                  </strong>
+                </p>
+                <p className={`text-xs ${muted}`}>
+                  Unidades Reales Finales
+                  <strong className={`mt-1 block text-base ${strong}`}>
+                    {calculoDevolucion ? calculoDevolucion.unidadesFinales : '—'}
+                  </strong>
+                </p>
+              </div>
+
+              {mensaje?.tipo === 'error' && (
+                <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-500">
+                  {mensaje.texto}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDevolucionSeleccionada(null)}
+                  disabled={procesandoDevolucionId === devolucionSeleccionada.id}
+                  className={`rounded-xl border px-4 py-2.5 text-sm font-semibold disabled:opacity-40 ${input}`}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={!devolucionFormValido || procesandoDevolucionId === devolucionSeleccionada.id}
+                  className="rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {procesandoDevolucionId === devolucionSeleccionada.id ? 'Guardando...' : 'Confirmar devolución'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
 
       {viendo && (
         <div

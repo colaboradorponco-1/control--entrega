@@ -1,0 +1,14 @@
+{
+  "name": "sistema-control-pollo-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file=../.env.development.local --watch index.js",
+    "start": "node index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.117.1",
+    "express": "^5.1.0"
+  }
+}
