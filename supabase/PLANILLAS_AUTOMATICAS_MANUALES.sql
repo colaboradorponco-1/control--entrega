@@ -359,11 +359,21 @@ BEGIN
   END IF;
 
   SELECT
-    COALESCE((SELECT SUM(r.kilos) FROM public.recepcion_pollo r WHERE r.fecha <= p_fecha), 0)
+    COALESCE((
+      SELECT SUM(COALESCE(rd.peso_neto_final, r.peso_neto_1, r.kilos))
+        FROM public.recepcion_pollo r
+        LEFT JOIN public.recepcion_devoluciones rd ON rd.recepcion_id = r.id
+       WHERE r.fecha <= p_fecha
+    ), 0)
       - COALESCE((SELECT SUM(d.kilos) FROM public.despacho_pollo d WHERE d.fecha <= p_fecha), 0)
       + COALESCE((SELECT SUM(a.ajuste_kilos) FROM public.ajustes_inventario_planta a WHERE a.fecha <= p_fecha), 0)
       + COALESCE(p_ajuste_kilos, 0),
-    COALESCE((SELECT SUM(r.unidades) FROM public.recepcion_pollo r WHERE r.fecha <= p_fecha), 0)
+    COALESCE((
+      SELECT SUM(COALESCE(rd.unidades_finales, r.unidades))
+        FROM public.recepcion_pollo r
+        LEFT JOIN public.recepcion_devoluciones rd ON rd.recepcion_id = r.id
+       WHERE r.fecha <= p_fecha
+    ), 0)
       - COALESCE((SELECT SUM(d.unidades) FROM public.despacho_pollo d WHERE d.fecha <= p_fecha), 0)
       + COALESCE((SELECT SUM(a.ajuste_unidades) FROM public.ajustes_inventario_planta a WHERE a.fecha <= p_fecha), 0)
       + COALESCE(p_ajuste_unidades, 0)

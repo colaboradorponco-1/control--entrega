@@ -5,8 +5,11 @@ Aplicación React + Vite + Supabase para gestionar pedidos de pollo, despacho, r
 ## Desarrollo
 
 1. Instala dependencias con `npm install`.
-2. Copia `.env.example` como `.env` y configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`.
-3. Ejecuta `npm run dev`.
+2. Instala las dependencias de la API con `npm --prefix server install`.
+3. Copia `.env.example` como `.env.development.local` y configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` de Supabase local.
+4. Ejecuta `npm run dev:full` para iniciar Vite y Express juntos.
+
+En desarrollo, Express valida la sesión Supabase del usuario y no guarda una clave `service_role`. En producción, la confirmación de devoluciones usa la Edge Function `confirmar-devolucion`, que también verifica la sesión y los permisos del usuario. Ambos servicios ejecutan el mismo cálculo compartido. El endpoint requiere las migraciones SQL de Fase 1, Fase 2 y Fase 3.
 
 ## Seguridad de contraseñas
 
@@ -57,6 +60,12 @@ Las variables `VITE_*` se incorporan durante la compilación de Vite. Después d
 ## Cambios de base de datos
 
 Los archivos SQL de `supabase/` se ejecutan manualmente en el SQL Editor de Supabase; la aplicación no los aplica automáticamente.
+
+Para habilitar Gestión de Devoluciones en el historial de ingresos, ejecuta primero `supabase/RECEPCION_PLANTA_DETALLE_POR_LOTE.sql` si aún no está aplicado y luego `supabase/RECEPCION_PLANTA_DEVOLUCIONES.sql`. La segunda migración crea el cierre de devolución relacionado con cada recibo y su función de validación; no modifica los kilos, unidades ni inventario originales.
+
+Para consolidar el peso y monto final, también se requiere `supabase/RECEPCION_PLANTA_PESO_NETO_FINAL.sql`. La Fase 3 conserva los valores originales, calcula `Peso Neto Final = Peso Neto 1 - Peso Neto 2` y actualiza inventario con el peso y unidades finales. La pestaña de ventas sigue separada. Si estas migraciones ya se ejecutaron en producción, no las vuelvas a ejecutar; el workflow no inserta ni copia registros de prueba.
+
+La Edge Function `confirmar-devolucion` se despliega junto al frontend al actualizar `main`. El workflow necesita los secretos `SUPABASE_ACCESS_TOKEN` y `SUPABASE_PROJECT_REF`, además de los secretos de Cloudflare y Supabase que ya exige. Para desplegarla manualmente, usa la Supabase CLI autenticada: `supabase functions deploy confirmar-devolucion --remote=<project-ref>`.
 
 Para que cada recepción de pedido (completa o con faltantes) genere un aviso con su comprobante para el administrador, superadministrador y dueño asignado, ejecuta `supabase/AVISOS_CALIDAD_SUCURSAL.sql` en Supabase. Para entregar también esos recibos a todos los despachadores activos, ejecuta `supabase/AVISAR_RECEPCION_A_DESPACHADORES.sql`. Este último SQL se puede volver a ejecutar: además de avisar sobre recepciones nuevas, recupera los recibos anteriores que todavía no estaban en despacho y muestra cuántos tiene cada despachador. Ambos SQL se ejecutan manualmente; la impresión está disponible desde la tarjeta del recibo en las bandejas de avisos.
 
