@@ -49,7 +49,7 @@ jobs:
         run: npm run build
 
       - name: Deploy Supabase Edge Function
-        run: npx --yes supabase@latest functions deploy confirmar-devolucion --remote="$SUPABASE_PROJECT_REF"
+        run: npx --yes supabase@latest functions deploy confirmar-devolucion --remote="$SUPABASE_PROJECT_REF" --yes
 
       - name: Deploy production assets
         run: npx --yes wrangler@4.170.0 pages deploy dist --project-name sistema-control-pollo-luchos --branch main
