@@ -267,6 +267,11 @@ export default function PedidosAdmin() {
                       {pedido.estado === 'PENDIENTE' ? <Clock size={12} /> : null}
                       {ETIQUETAS[pedido.estado] || pedido.estado}
                     </span>
+                    {pedido.estado === 'RECHAZADO' && pedido.motivo_rechazo && (
+                      <p className="mt-1 max-w-[220px] text-xs text-rose-500">
+                        Motivo: {pedido.motivo_rechazo}
+                      </p>
+                    )}
                   </td>
                   <td className={`px-3 py-3 text-xs ${muted}`}>
                     {(() => {
