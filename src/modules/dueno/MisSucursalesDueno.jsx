@@ -11,7 +11,11 @@ import { supabase } from '../../config/supabaseClient';
 import { exportarAExcel } from '../../utils/exportUtils';
 import { obtenerEstimacionPedido } from '../../utils/estimacionPedido';
 import { stockCrudoActualSucursal } from '../../utils/inventarioSucursal';
-import { puedeCrearPedidoHastaLas16 } from '../../utils/horarioPedidos';
+import {
+  fechaHoyBolivia,
+  fechaMananaBolivia,
+  puedeCrearPedidoHastaLas16,
+} from '../../utils/horarioPedidos';
 import { tipoDeAviso } from '../../utils/tipoAviso';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
 import ModalConfirmar from '../../components/ModalConfirmar';
@@ -21,17 +25,6 @@ import {
   History, ChevronDown, ChevronUp, Camera, Archive, ArchiveRestore,
   Download, Copy, Clock, ChevronRight, FilterX, Truck, CheckCheck, Calendar, AlertTriangle, Eye, FileText, Video, Ban,
 } from 'lucide-react';
-
-const fechaHoyBolivia = () => {
-  const partes = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/La_Paz',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date());
-  const parte = (tipo) => partes.find((item) => item.type === tipo)?.value;
-  return `${parte('year')}-${parte('month')}-${parte('day')}`;
-};
 
 const ESTADOS_PROGRESO = ['PENDIENTE', 'APROBADO', 'EN_PREPARACION', 'LISTO', 'RECOGIDO', 'ENTREGADO'];
 const ESTADOS_FINALES = ['ENTREGADO', 'CANCELADO', 'RECHAZADO'];
@@ -117,10 +110,9 @@ export default function MisSucursalesDueno() {
   const [formPedido, setFormPedido] = useState({
     sucursal_id: '',
     unidades: '',
-    fecha: fechaHoyBolivia(),
+    fecha: fechaMananaBolivia(),
     observaciones: '',
   });
-  const [busquedaSucursal, setBusquedaSucursal] = useState('');
   const [filtroEstado, setFiltroEstado] = useState(
     // Desde un aviso se abre el pedido exacto: no se filtra por
     // estado, porque el pedido puede estar en cualquier etapa.
@@ -359,6 +351,7 @@ export default function MisSucursalesDueno() {
   const esDueño = perfil?.roles?.nombre === 'dueno';
   const sinVinculo = esDueño && duenoId === null;
   const hoy = fechaHoyBolivia();
+  const fechaMinimaPedido = fechaMananaBolivia();
   const horarioPedidosAbierto = puedeCrearPedidoHastaLas16(ahoraEstimacion);
 
   // ─── Crear pedido ────────────────────────────────────────────────────────────
@@ -378,8 +371,8 @@ export default function MisSucursalesDueno() {
       setError('Selecciona la fecha en que necesitas el pedido.');
       return;
     }
-    if (formPedido.fecha < hoy) {
-      setError('La fecha del pedido no puede estar en el pasado.');
+    if (formPedido.fecha < fechaMananaBolivia()) {
+      setError('La fecha requerida debe ser desde mañana en adelante.');
       return;
     }
     try {
@@ -390,7 +383,7 @@ export default function MisSucursalesDueno() {
         fecha: formPedido.fecha,
         observaciones: formPedido.observaciones,
       });
-      setFormPedido({ sucursal_id: '', unidades: '', fecha: hoy, observaciones: '' });
+      setFormPedido({ sucursal_id: '', unidades: '', fecha: fechaMananaBolivia(), observaciones: '' });
       setMostrarPedido(false);
       setError(null);
       setMensaje('✓ Pedido enviado a la planta. Ya aparece en el seguimiento.');
@@ -407,10 +400,9 @@ export default function MisSucursalesDueno() {
     setFormPedido({
       sucursal_id: String(pedido.sucursal_id),
       unidades: String(pedido.unidades),
-      fecha: hoy,
+      fecha: fechaMananaBolivia(),
       observaciones: pedido.observaciones || '',
     });
-    setBusquedaSucursal('');
     setError(null);
     setMensaje('');
     setMostrarPedido(true);
@@ -442,25 +434,12 @@ export default function MisSucursalesDueno() {
   };
 
   // ─── Abrir nuevo pedido vacío ─────────────────────────────────────────────────
-  const sucursalesFiltradas = useMemo(() => {
-    const t = busquedaSucursal.trim().toLowerCase();
-    const base = t
-      ? sucursales.filter((s) =>
-          (s.nombre || '').toLowerCase().includes(t) ||
-          (s.sector || '').toLowerCase().includes(t))
-      : sucursales;
-    const seleccionada = sucursales.find((s) => String(s.id) === String(formPedido.sucursal_id));
-    if (seleccionada && !base.some((s) => s.id === seleccionada.id)) return [seleccionada, ...base];
-    return base;
-  }, [sucursales, busquedaSucursal, formPedido.sucursal_id]);
-
   const abrirNuevoPedido = useCallback(async () => {
-    setFormPedido({ sucursal_id: '', unidades: '', fecha: hoy, observaciones: '' });
-    setBusquedaSucursal('');
+    setFormPedido({ sucursal_id: '', unidades: '', fecha: fechaMinimaPedido, observaciones: '' });
     setError(null);
     setMensaje('');
     setMostrarPedido(true);
-  }, [hoy, setError, setMensaje]);
+  }, [fechaMinimaPedido, setError, setMensaje]);
 
   const archivarPedido = async (pedido) => {
     const archivar = !archivoPersonal.ids.has(String(pedido.id));
@@ -1383,24 +1362,14 @@ export default function MisSucursalesDueno() {
                 {/* Sucursal */}
                 <div>
                   <label className={`block text-xs font-semibold uppercase tracking-wider ${muted}`}>Sucursal *</label>
-                  <div className="relative mt-2">
-                    <Search className={`absolute left-3.5 top-3 ${muted}`} size={16} />
-                    <input
-                      type="text"
-                      value={busquedaSucursal}
-                      onChange={(e) => setBusquedaSucursal(e.target.value)}
-                      placeholder="Buscar sucursal o zona..."
-                      className={`w-full rounded-xl border pl-10 pr-4 py-3 text-sm normal-case ${input}`}
-                    />
-                  </div>
                   <select
                     required
                     value={formPedido.sucursal_id}
                     onChange={(e) => setFormPedido({ ...formPedido, sucursal_id: e.target.value })}
                     className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm normal-case ${input}`}
                   >
-                    <option value="">{sucursalesFiltradas.length ? 'Selecciona una sucursal' : 'Sin resultados'}</option>
-                    {sucursalesFiltradas.map((s) => (
+                    <option value="">{sucursales.length ? 'Selecciona una sucursal' : 'No tienes sucursales asignadas'}</option>
+                    {sucursales.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.nombre}{s.sector ? ` · ${s.sector}` : ''}
                       </option>
@@ -1423,15 +1392,15 @@ export default function MisSucursalesDueno() {
                 <label className={`block text-xs font-semibold uppercase tracking-wider ${muted}`}>
                   Fecha requerida *
                   <input
-                    type="date" min={hoy} required
+                    type="date" min={fechaMinimaPedido} required
                     value={formPedido.fecha}
                     onChange={(e) => setFormPedido({ ...formPedido, fecha: e.target.value })}
                     className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm normal-case ${input}`}
                   />
                   <span className="mt-1.5 block text-[11px] normal-case">
                     {horarioPedidosAbierto
-                      ? 'Puedes registrar pedidos normales hasta las 16:00, hora de Bolivia.'
-                      : 'El plazo para pedidos normales de hoy cerró a las 16:00, hora de Bolivia.'}
+                      ? 'Puedes registrar pedidos hasta las 16:00, hora de Bolivia, para entrega desde mañana.'
+                      : 'El registro de pedidos cerró hoy a las 16:00, hora de Bolivia. Podrás registrar pedidos mañana.'}
                   </span>
                 </label>
 
@@ -1797,7 +1766,7 @@ export default function MisSucursalesDueno() {
                                 <button
                                   type="button"
                                   onClick={() => repetirPedido(p)}
-                                  title="Crear un pedido igual para hoy"
+                                  title="Repetir este pedido para una fecha futura"
                                   className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition ${input}`}
                                 >
                                   <Copy size={12} /> Repetir
