@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, Check, Clock, Loader2, LogOut, RefreshCw, Search,
+  ArrowLeft, Check, Clock, Loader2, LogOut, RefreshCw, Search, X,
   ShieldCheck, ShoppingCart, Sun, Moon,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -10,6 +10,7 @@ import { authRepository } from '../../repositories/AuthRepository';
 import { pedidosRepository } from '../../repositories/pedidosRepository';
 import { supabase } from '../../config/supabaseClient';
 import { obtenerEstimacionPedido } from '../../utils/estimacionPedido';
+import ModalConfirmar from '../../components/ModalConfirmar';
 
 const ESTADOS = [
   'TODOS',
@@ -54,6 +55,10 @@ export default function PedidosAdmin() {
   const [aprobando, setAprobando] = useState(null);
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
+  const [accionPedido, setAccionPedido] = useState(null);
+  const [motivoAccion, setMotivoAccion] = useState('');
+  const [procesandoAccion, setProcesandoAccion] = useState(false);
+  const [errorAccion, setErrorAccion] = useState('');
 
   const cargar = useCallback(async ({ silencioso = false } = {}) => {
     try {
@@ -106,6 +111,49 @@ export default function PedidosAdmin() {
       setError(err.message || `No se pudo aprobar el pedido #${pedido.id}.`);
     } finally {
       setAprobando(null);
+    }
+  };
+
+  const solicitarAccion = (tipo, pedido) => {
+    setAccionPedido({ tipo, pedido });
+    setMotivoAccion('');
+    setErrorAccion('');
+    setError('');
+    setMensaje('');
+  };
+
+  const cerrarAccion = () => {
+    if (procesandoAccion) return;
+    setAccionPedido(null);
+    setMotivoAccion('');
+    setErrorAccion('');
+  };
+
+  const confirmarAccion = async () => {
+    if (!accionPedido) return;
+    if (perfil?.roles?.nombre !== 'administrador') {
+      setErrorAccion('Solo el rol administrador puede realizar esta acción.');
+      return;
+    }
+
+    const { tipo, pedido } = accionPedido;
+    try {
+      setProcesandoAccion(true);
+      setErrorAccion('');
+      if (tipo === 'rechazar') {
+        await pedidosRepository.rechazar(pedido.id, motivoAccion);
+        setMensaje(`Pedido #${pedido.id} rechazado.`);
+      } else {
+        await pedidosRepository.retirarAprobacion(pedido.id, motivoAccion);
+        setMensaje(`Se retiró la aprobación del pedido #${pedido.id}. Ahora está pendiente y planta no debe prepararlo.`);
+      }
+      setAccionPedido(null);
+      setMotivoAccion('');
+      await cargar({ silencioso: true });
+    } catch (err) {
+      setErrorAccion(err.message || `No se pudo actualizar el pedido #${pedido.id}.`);
+    } finally {
+      setProcesandoAccion(false);
     }
   };
 
@@ -219,6 +267,11 @@ export default function PedidosAdmin() {
                       {pedido.estado === 'PENDIENTE' ? <Clock size={12} /> : null}
                       {ETIQUETAS[pedido.estado] || pedido.estado}
                     </span>
+                    {pedido.estado === 'RECHAZADO' && pedido.motivo_rechazo && (
+                      <p className="mt-1 max-w-[220px] text-xs text-rose-500">
+                        Motivo: {pedido.motivo_rechazo}
+                      </p>
+                    )}
                   </td>
                   <td className={`px-3 py-3 text-xs ${muted}`}>
                     {(() => {
@@ -232,17 +285,36 @@ export default function PedidosAdmin() {
                   <td className={`max-w-[260px] px-3 py-3 ${muted}`}>{pedido.observaciones || '—'}</td>
                   <td className="px-3 py-3 text-right">
                     {pedido.estado === 'PENDIENTE' && perfil?.roles?.nombre === 'administrador' ? (
-                      <button
-                        type="button"
-                        onClick={() => aprobar(pedido)}
-                        disabled={aprobando !== null}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
-                      >
-                        {aprobando === pedido.id ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                        Aprobar
-                      </button>
+                      <div className="flex flex-wrap justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => aprobar(pedido)}
+                          disabled={aprobando !== null || procesandoAccion}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                        >
+                          {aprobando === pedido.id ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                          Aprobar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => solicitarAccion('rechazar', pedido)}
+                          disabled={aprobando !== null || procesandoAccion}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-bold text-red-500 disabled:opacity-50"
+                        >
+                          <X size={14} /> Rechazar
+                        </button>
+                      </div>
                     ) : pedido.estado === 'PENDIENTE' ? (
                       <span className={`text-xs ${muted}`}>Solo administrador</span>
+                    ) : pedido.estado === 'APROBADO' && perfil?.roles?.nombre === 'administrador' ? (
+                      <button
+                        type="button"
+                        onClick={() => solicitarAccion('retirar', pedido)}
+                        disabled={aprobando !== null || procesandoAccion}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 px-3 py-2 text-xs font-bold text-amber-600 disabled:opacity-50"
+                      >
+                        <RefreshCw size={14} /> Retirar aprobación
+                      </button>
                     ) : <span className={`text-xs ${muted}`}>—</span>}
                   </td>
                 </tr>
@@ -263,6 +335,27 @@ export default function PedidosAdmin() {
           </p>
         )}
       </section>
+      <ModalConfirmar
+        config={accionPedido ? {
+          titulo: accionPedido.tipo === 'rechazar' ? 'Rechazar pedido' : 'Retirar aprobación',
+          mensaje: accionPedido.tipo === 'rechazar'
+            ? `El pedido #${accionPedido.pedido.id} quedará rechazado y no podrá pasar a planta.`
+            : `El pedido #${accionPedido.pedido.id} volverá a pendiente. Solo puedes hacerlo antes de que planta inicie la preparación.`,
+          labelConfirmar: accionPedido.tipo === 'rechazar' ? 'Rechazar pedido' : 'Retirar aprobación',
+          variante: accionPedido.tipo === 'rechazar' ? 'danger' : 'warning',
+          inputMotivo: {
+            value: motivoAccion,
+            onChange: (event) => setMotivoAccion(event.target.value),
+            placeholder: 'Escribe el motivo (mínimo 5 caracteres)...',
+            minLength: 5,
+            maxLength: 500,
+          },
+          error: errorAccion,
+          onConfirmar: confirmarAccion,
+        } : null}
+        onCerrar={cerrarAccion}
+        cargando={procesandoAccion}
+      />
     </main>
   );
 }

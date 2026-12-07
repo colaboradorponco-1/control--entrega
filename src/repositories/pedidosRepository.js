@@ -58,7 +58,7 @@ const CAMPOS_PEDIDO_SIN_EMERGENCIA = `
 
 export const pedidosRepository = {
   async listarParaAdministrador({ estado } = {}) {
-    const campos = 'id, sucursal_id, fecha, unidades, estado, llegada_estimada_en, preparacion_estimada_hasta, observaciones, creado_en, sucursales(nombre, sector)';
+    const campos = 'id, sucursal_id, fecha, unidades, estado, llegada_estimada_en, preparacion_estimada_hasta, observaciones, motivo_rechazo, creado_en, sucursales(nombre, sector)';
     let query = supabase
       .from('pedidos')
       .select(campos)
@@ -315,6 +315,15 @@ export const pedidosRepository = {
 
   async rechazar(pedidoId, motivo) {
     const { data, error } = await supabase.rpc('rechazar_pedido', {
+      p_pedido_id: pedidoId,
+      p_motivo: motivo?.trim(),
+    });
+    if (error) throw error;
+    return data;
+  },
+
+  async retirarAprobacion(pedidoId, motivo) {
+    const { data, error } = await supabase.rpc('retirar_aprobacion_pedido', {
       p_pedido_id: pedidoId,
       p_motivo: motivo?.trim(),
     });

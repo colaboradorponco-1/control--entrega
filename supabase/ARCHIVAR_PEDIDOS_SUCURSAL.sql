@@ -37,8 +37,15 @@ BEGIN
   IF v_rol = 'administrador' THEN
 
     IF NEW.estado IS DISTINCT FROM OLD.estado
-       AND NOT (OLD.estado = 'PENDIENTE' AND NEW.estado = 'APROBADO') THEN
-      RAISE EXCEPTION 'El administrador solo puede aprobar pedidos pendientes';
+       AND NOT (
+         (OLD.estado = 'PENDIENTE' AND NEW.estado = 'APROBADO')
+         OR (
+           OLD.estado = 'APROBADO'
+           AND NEW.estado = 'PENDIENTE'
+           AND coalesce(current_setting('app.aprobacion_retirada_autorizada', true), '') = '1'
+         )
+       ) THEN
+      RAISE EXCEPTION 'El administrador solo puede aprobar pedidos pendientes o retirar una aprobacion antes de iniciar la preparacion';
     END IF;
     RETURN NEW;
   END IF;
