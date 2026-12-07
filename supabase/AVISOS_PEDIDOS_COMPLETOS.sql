@@ -495,7 +495,6 @@ BEGIN
   END IF;
 
   -- 4.7) Rechazado: la sucursal, el dueño y el superadministrador.
-  --     (Al administrador ya lo avisa rechazar_pedido.)
   IF NEW.estado = 'RECHAZADO' THEN
     PERFORM public.avisar_notificaciones_sucursal(
       NEW.sucursal_id,
@@ -522,7 +521,7 @@ BEGIN
       ARRAY['superadministrador', 'superadmin'],
       'PEDIDO_RECHAZADO',
       'Pedido #' || NEW.id || ' rechazado',
-      'La sucursal ' || v_sucursal || ' rechazó el pedido de ' || v_unidades
+      'El administrador rechazó el pedido de ' || v_unidades
         || ' unidades.'
         || CASE WHEN v_motivo IS NOT NULL THEN ' Motivo: ' || v_motivo ELSE '' END,
       NEW.id,

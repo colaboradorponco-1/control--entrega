@@ -322,6 +322,15 @@ export const pedidosRepository = {
     return data;
   },
 
+  async retirarAprobacion(pedidoId, motivo) {
+    const { data, error } = await supabase.rpc('retirar_aprobacion_pedido', {
+      p_pedido_id: pedidoId,
+      p_motivo: motivo?.trim(),
+    });
+    if (error) throw error;
+    return data;
+  },
+
   // Crear un pedido desde la sucursal. Solo unidades.
   // La sucursal y el autor los completa la base de datos; no se envian.
   async crear({ unidades, fecha, observaciones }) {

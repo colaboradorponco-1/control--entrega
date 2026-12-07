@@ -1,11 +1,10 @@
 -- ============================================================
 --  ESTADO RECHAZADO EN LOS PEDIDOS
 -- ------------------------------------------------------------
---  Antes un pedido que la sucursal no queria solo se podia
+--  Antes un pedido que no se debia tramitar solo se podia
 --  "cancelar", sin dejar razon. Este script agrega el estado
---  RECHAZADO: la sucursal (o el administrador) rechaza el pedido
---  escribiendo el motivo, el motivo queda guardado y el
---  administrador recibe un aviso.
+--  RECHAZADO: solo el administrador rechaza el pedido escribiendo
+--  el motivo, que queda guardado en el pedido y su historial.
 --
 --  El estado RECHAZADO solo se puede poner desde la funcion
 --  rechazar_pedido: un trigger lo impide para que nadie lo
@@ -14,7 +13,7 @@
 --  1) Columna motivo_rechazo
 --  2) CHECK de estado (pedidos e historial) con RECHAZADO
 --  3) Trigger: el rechazo necesita motivo y viene de la RPC
---  4) RPC rechazar_pedido + aviso al administrador
+--  4) RPC rechazar_pedido; el trigger avisa a sucursal, dueño y superadmin
 --
 --  Requiere:
 --    - public.notificaciones        (REPORTE_ENTREGA_ADMIN.sql)
@@ -175,16 +174,13 @@ AS $$
 DECLARE
   v_rol TEXT;
   v_estado TEXT;
-  v_sucursal_id INT;
-  v_sucursal_nombre TEXT;
   v_motivo TEXT;
-  v_origen_nombre TEXT;
 BEGIN
   v_rol := public.get_user_rol_exacto();
 
   -- El superadmin no entra: el rol se compara por su nombre exacto.
-  IF v_rol IS DISTINCT FROM 'sucursal' AND v_rol IS DISTINCT FROM 'administrador' THEN
-    RAISE EXCEPTION 'Solo la sucursal del pedido o el administrador pueden rechazarlo';
+  IF v_rol IS DISTINCT FROM 'administrador' THEN
+    RAISE EXCEPTION 'Solo el administrador puede rechazar pedidos';
   END IF;
 
   v_motivo := NULLIF(btrim(COALESCE(p_motivo, '')), '');
@@ -195,8 +191,8 @@ BEGIN
     RAISE EXCEPTION 'El motivo no puede superar 500 caracteres';
   END IF;
 
-  SELECT p.estado, p.sucursal_id
-    INTO v_estado, v_sucursal_id
+  SELECT p.estado
+    INTO v_estado
     FROM public.pedidos p
    WHERE p.id = p_pedido_id
    FOR UPDATE;
@@ -205,54 +201,21 @@ BEGIN
     RAISE EXCEPTION 'No se encontro el pedido';
   END IF;
 
-  IF v_rol = 'sucursal' AND v_sucursal_id IS DISTINCT FROM public.get_user_sucursal() THEN
-    RAISE EXCEPTION 'Solo la sucursal del pedido puede rechazarlo';
-  END IF;
-
-  -- Si ya fue aprobado, la planta ya lo esta preparando: no se
-  -- rechaza, se cancela (eso lo ve el administrador).
+  -- Si ya fue aprobado, se debe retirar la aprobacion antes de que
+  -- planta inicie; el rechazo solo aplica mientras sigue pendiente.
   IF v_estado <> 'PENDIENTE' THEN
     RAISE EXCEPTION 'Solo se pueden rechazar los pedidos que siguen pendiente';
   END IF;
 
   -- Permiso para el trigger: el estado RECHAZADO solo se pone aca.
   PERFORM set_config('app.rechazo_autorizado', '1', true);
+  PERFORM set_config('app.pedido_estado_motivo', v_motivo, true);
 
   UPDATE public.pedidos
      SET estado = 'RECHAZADO',
          motivo_rechazo = v_motivo,
          actualizado_en = now()
    WHERE id = p_pedido_id;
-
-  SELECT s.nombre INTO v_sucursal_nombre
-    FROM public.sucursales s
-   WHERE s.id = v_sucursal_id;
-
-  SELECT pu.nombre_completo INTO v_origen_nombre
-    FROM public.perfiles_usuario pu
-   WHERE pu.usuario_id = auth.uid();
-
-  -- Aviso para los administradores (el superadmin no esta).
-  INSERT INTO public.notificaciones (
-    tipo, titulo, mensaje, pedido_id, sucursal_id, sucursal_nombre,
-    origen_usuario_id, origen_nombre, destinatario_usuario_id
-  )
-  SELECT
-    'PEDIDO_RECHAZADO',
-    'Pedido #' || p_pedido_id || ' rechazado',
-    'La sucursal ' || COALESCE(v_sucursal_nombre, 'sin nombre')
-      || ' rechazó el pedido: ' || v_motivo,
-    p_pedido_id,
-    v_sucursal_id,
-    v_sucursal_nombre,
-    auth.uid(),
-    v_origen_nombre,
-    pu.usuario_id
-  FROM public.perfiles_usuario pu
-  JOIN public.roles r ON r.id = pu.rol_id
- WHERE r.nombre = 'administrador'
-   AND pu.activo IS NOT FALSE
-   AND pu.usuario_id IS NOT NULL;
 
   RETURN jsonb_build_object(
     'pedido_id', p_pedido_id,
@@ -262,6 +225,7 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.rechazar_pedido(INT, TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.rechazar_pedido(INT, TEXT) TO authenticated;
 
 NOTIFY pgrst, 'reload schema';
