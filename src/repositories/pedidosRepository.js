@@ -1,6 +1,7 @@
 import { supabase } from '../config/supabaseClient';
 import { evidenciasRepository } from './evidenciasRepository';
 import { esColumnaFaltante } from './columnaFalta';
+import { fechaHoyBolivia } from '../utils/horarioPedidos';
 
 const CAMPOS_PEDIDO_BASE = `
   id,
@@ -268,6 +269,9 @@ export const pedidosRepository = {
     }
     if (!Number.isInteger(unidadesNumericas) || unidadesNumericas <= 0) {
       throw new Error('Las unidades deben ser un número entero mayor que cero.');
+    }
+    if (typeof fecha !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha <= fechaHoyBolivia()) {
+      throw new Error('La fecha requerida debe ser desde mañana en adelante.');
     }
 
     const { data, error } = await supabase.rpc('crear_pedido_dueno', {

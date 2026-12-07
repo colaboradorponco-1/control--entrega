@@ -181,8 +181,8 @@ BEGIN
   IF p_fecha IS NULL THEN
     RAISE EXCEPTION 'Selecciona la fecha que necesitas el pedido';
   END IF;
-  IF p_fecha < (now() AT TIME ZONE 'America/La_Paz')::DATE THEN
-    RAISE EXCEPTION 'La fecha del pedido no puede estar en el pasado';
+  IF p_fecha <= (now() AT TIME ZONE 'America/La_Paz')::DATE THEN
+    RAISE EXCEPTION 'La fecha requerida debe ser desde mañana en adelante';
   END IF;
   IF (now() AT TIME ZONE 'America/La_Paz')::TIME >= TIME '16:00' THEN
     RAISE EXCEPTION 'Los pedidos normales se pueden registrar hasta las 16:00, hora de Bolivia';
