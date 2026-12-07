@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import FotosObservaciones, { MAXIMO_FOTOS_OBSERVACIONES } from '../../components/FotosObservaciones';
 import FormularioRecepcion from '../../components/FormularioRecepcion';
+import ModalConfirmar from '../../components/ModalConfirmar';
 import EntregasDirectas from './EntregasDirectas';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
 import Skeleton from '../../components/Skeleton';
@@ -102,6 +103,10 @@ export default function PedidosSucursal() {
   const [errorReporte, setErrorReporte] = useState({});
   const [reporteAbierto, setReporteAbierto] = useState(null);
   const [aprobandoPedido, setAprobandoPedido] = useState(null);
+  const [accionPedido, setAccionPedido] = useState(null);
+  const [motivoAccion, setMotivoAccion] = useState('');
+  const [procesandoAccion, setProcesandoAccion] = useState(false);
+  const [errorAccion, setErrorAccion] = useState('');
   const [mostrarEmergencia, setMostrarEmergencia] = useState(false);
   const [enviandoEmergencia, setEnviandoEmergencia] = useState(false);
   const [formEmergencia, setFormEmergencia] = useState({ unidades: '', observaciones: '' });
@@ -793,6 +798,58 @@ export default function PedidosSucursal() {
     }
   };
 
+  const solicitarAccionPedido = (tipo, pedido) => {
+    setAccionPedido({ tipo, pedido });
+    setMotivoAccion('');
+    setErrorAccion('');
+  };
+
+  const cerrarAccionPedido = () => {
+    if (procesandoAccion) return;
+    setAccionPedido(null);
+    setMotivoAccion('');
+    setErrorAccion('');
+  };
+
+  const confirmarAccionPedido = async () => {
+    if (!accionPedido) return;
+    if (perfil?.roles?.nombre !== 'administrador') {
+      setErrorAccion('Solo el administrador puede realizar esta acción.');
+      return;
+    }
+
+    const { tipo, pedido } = accionPedido;
+    try {
+      setProcesandoAccion(true);
+      setErrorAccion('');
+      if (tipo === 'rechazar') {
+        await pedidosRepository.rechazar(pedido.id, motivoAccion);
+        setMensaje({ tipo: 'exito', texto: `Pedido #${pedido.id} rechazado.` });
+      } else {
+        await pedidosRepository.retirarAprobacion(pedido.id, motivoAccion);
+        setMensaje({
+          tipo: 'exito',
+          texto: `Se retiró la aprobación del pedido #${pedido.id}. Ahora está pendiente y planta no debe prepararlo.`,
+        });
+      }
+
+      setAccionPedido(null);
+      setMotivoAccion('');
+      await cargar({ silencioso: true });
+      if (tipo === 'rechazar') {
+        setVista('historial');
+        setVerArchivadosPersonales(false);
+        setFechaDesde('');
+        setFechaHasta('');
+        setExpandidoHistorial(pedido.id);
+      }
+    } catch (err) {
+      setErrorAccion(err.message || `No se pudo actualizar el pedido #${pedido.id}.`);
+    } finally {
+      setProcesandoAccion(false);
+    }
+  };
+
   // Abrir la foto o la firma de una entrega ya hecha
   const verEvidencia = async (tipo, ruta) => {
     try {
@@ -1135,13 +1192,35 @@ export default function PedidosSucursal() {
             {renderReporteEntrega(p, recepcion, reporte)}
 
             {p.estado === 'PENDIENTE' && esAdmin && (
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => aprobarPedido(p)}
+                  disabled={aprobandoPedido === p.id || procesandoAccion}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-violet-700 disabled:opacity-60"
+                >
+                  {aprobandoPedido === p.id ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle size={16} />}
+                  Aprobar pedido
+                </button>
+                <button
+                  type="button"
+                  onClick={() => solicitarAccionPedido('rechazar', p)}
+                  disabled={aprobandoPedido === p.id || procesandoAccion}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/30 px-4 py-2.5 text-sm font-bold text-rose-500 transition hover:bg-rose-500/10 disabled:opacity-60"
+                >
+                  <XCircle size={16} /> Rechazar
+                </button>
+              </div>
+            )}
+
+            {p.estado === 'APROBADO' && esAdmin && (
               <button
-                onClick={() => aprobarPedido(p)}
-                disabled={aprobandoPedido === p.id}
-                className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-violet-700 disabled:opacity-60"
+                type="button"
+                onClick={() => solicitarAccionPedido('retirar', p)}
+                disabled={procesandoAccion}
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-amber-500/30 px-4 py-2.5 text-sm font-bold text-amber-600 transition hover:bg-amber-500/10 disabled:opacity-60"
               >
-                {aprobandoPedido === p.id ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle size={16} />}
-                Aprobar pedido
+                <RefreshCw size={16} /> Retirar aprobación
               </button>
             )}
 
@@ -1993,6 +2072,28 @@ export default function PedidosSucursal() {
           </>
         )}
       </main>
+
+      <ModalConfirmar
+        config={accionPedido ? {
+          titulo: accionPedido.tipo === 'rechazar' ? 'Rechazar pedido' : 'Retirar aprobación',
+          mensaje: accionPedido.tipo === 'rechazar'
+            ? `El pedido #${accionPedido.pedido.id} quedará rechazado y aparecerá en el historial.`
+            : `El pedido #${accionPedido.pedido.id} volverá a pendiente. Solo puedes hacerlo antes de que planta inicie la preparación.`,
+          labelConfirmar: accionPedido.tipo === 'rechazar' ? 'Rechazar pedido' : 'Retirar aprobación',
+          variante: accionPedido.tipo === 'rechazar' ? 'danger' : 'warning',
+          inputMotivo: {
+            value: motivoAccion,
+            onChange: (event) => setMotivoAccion(event.target.value),
+            placeholder: 'Escribe el motivo (mínimo 5 caracteres)...',
+            minLength: 5,
+            maxLength: 500,
+          },
+          error: errorAccion,
+          onConfirmar: confirmarAccionPedido,
+        } : null}
+        onCerrar={cerrarAccionPedido}
+        cargando={procesandoAccion}
+      />
 
       {/* Modal de pedido de emergencia */}
       {mostrarEmergencia && (
