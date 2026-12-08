@@ -22,7 +22,7 @@ import EntregasDirectas from './EntregasDirectas';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
 import Skeleton from '../../components/Skeleton';
 import { obtenerEstimacionPedido } from '../../utils/estimacionPedido';
-import { puedeCrearPedidoHastaLas16 } from '../../utils/horarioPedidos';
+import { fechaHoyBolivia, fechaMananaBolivia, puedeCrearPedidoHastaLas16 } from '../../utils/horarioPedidos';
 import {
   calcularResumenPedidosSucursal,
   HORAS_REPORTE_ENTREGA,
@@ -109,7 +109,11 @@ export default function PedidosSucursal() {
   const [errorAccion, setErrorAccion] = useState('');
   const [mostrarEmergencia, setMostrarEmergencia] = useState(false);
   const [enviandoEmergencia, setEnviandoEmergencia] = useState(false);
-  const [formEmergencia, setFormEmergencia] = useState({ unidades: '', observaciones: '' });
+  const [formEmergencia, setFormEmergencia] = useState({
+    unidades: '',
+    fecha: fechaMananaBolivia(),
+    observaciones: '',
+  });
   const [cancelandoEmergencia, setCancelandoEmergencia] = useState(null);
   const [expandidoHistorial, setExpandidoHistorial] = useState(null);
   const [filtroActivos, setFiltroActivos] = useState('todos');
@@ -374,6 +378,11 @@ export default function PedidosSucursal() {
     if (emergenciaSolicitada !== '1') return;
     setVista('pedidos');
     if (puedeCrearPedidoHastaLas16()) {
+      setFormEmergencia({
+        unidades: '',
+        fecha: fechaMananaBolivia(),
+        observaciones: '',
+      });
       setMostrarEmergencia(true);
     } else {
       setMensaje({
@@ -481,17 +490,27 @@ export default function PedidosSucursal() {
       setMensaje({ tipo: 'error', texto: 'Ingresa una cantidad válida de unidades.' });
       return;
     }
+    if (
+      typeof formEmergencia.fecha !== 'string'
+      || !/^\d{4}-\d{2}-\d{2}$/.test(formEmergencia.fecha)
+      || formEmergencia.fecha <= fechaHoyBolivia()
+    ) {
+      setMensaje({ tipo: 'error', texto: 'La fecha requerida debe ser desde mañana en adelante.' });
+      return;
+    }
     try {
       setEnviandoEmergencia(true);
       const { data, error } = await supabase.rpc('crear_pedido_emergencia', {
         p_sucursal_id: perfil.sucursal_id,
         p_unidades: unidades,
         p_observaciones: formEmergencia.observaciones.trim() || 'PEDIDO DE EMERGENCIA',
+        p_fecha: formEmergencia.fecha,
+        p_acepta_multa: false,
       });
       if (error) throw error;
       setMensaje({ tipo: 'exito', texto: `Pedido de emergencia #${data} creado y marcado como urgente para el dueño y operaciones.` });
       setMostrarEmergencia(false);
-      setFormEmergencia({ unidades: '', observaciones: '' });
+      setFormEmergencia({ unidades: '', fecha: fechaMananaBolivia(), observaciones: '' });
       await cargar({ silencioso: true });
     } catch (err) {
       setMensaje({ tipo: 'error', texto: err.message || 'No se pudo crear el pedido de emergencia' });
@@ -1584,7 +1603,14 @@ export default function PedidosSucursal() {
             {esSucursal && (
               <button
                 type="button"
-                onClick={() => setMostrarEmergencia(true)}
+                onClick={() => {
+                  setFormEmergencia({
+                    unidades: '',
+                    fecha: fechaMananaBolivia(),
+                    observaciones: '',
+                  });
+                  setMostrarEmergencia(true);
+                }}
                 disabled={!horarioPedidosAbierto}
                 title={!horarioPedidosAbierto ? 'Los pedidos cierran a las 16:00, hora de Bolivia.' : undefined}
                 className="flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-500 transition hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
@@ -2135,6 +2161,20 @@ export default function PedidosSucursal() {
               placeholder="Cantidad de unidades"
             />
             <label className={`mt-3 block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
+              Fecha requerida *
+              <input
+                type="date"
+                min={fechaMananaBolivia()}
+                required
+                value={formEmergencia.fecha}
+                onChange={(e) => setFormEmergencia({ ...formEmergencia, fecha: e.target.value })}
+                className={`mt-2 w-full px-4 py-3 border rounded-xl text-sm normal-case outline-none focus:ring-2 transition ${input}`}
+              />
+              <span className={`mt-1 block text-[11px] font-normal normal-case ${muted}`}>
+                Debe ser desde mañana en adelante.
+              </span>
+            </label>
+            <label className={`mt-3 block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
               Motivo de emergencia
             </label>
             <textarea
@@ -2148,7 +2188,14 @@ export default function PedidosSucursal() {
             <div className="mt-5 flex gap-2">
               <button
                 type="button"
-                onClick={() => { setMostrarEmergencia(false); setFormEmergencia({ unidades: '', observaciones: '' }); }}
+                onClick={() => {
+                  setMostrarEmergencia(false);
+                  setFormEmergencia({
+                    unidades: '',
+                    fecha: fechaMananaBolivia(),
+                    observaciones: '',
+                  });
+                }}
                 className={`flex-1 px-4 py-2.5 rounded-xl text-sm font-bold border transition ${
                   darkMode
                     ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
