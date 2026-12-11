@@ -19,7 +19,7 @@ import {
   FileCheck2, Boxes, RefreshCw, Archive, ArchiveRestore, ChevronDown, ChevronUp
 } from 'lucide-react';
 
-const ESTADOS_ARCHIVABLES = ['ENTREGADO', 'CANCELADO'];
+const ESTADOS_ARCHIVABLES = ['ENTREGADO', 'CANCELADO', 'RECHAZADO'];
 const LIMITE_PEDIDOS_POR_ESTADO = 3;
 
 const ESTADOS = {
@@ -979,7 +979,7 @@ export default function PedidosProduccion({
                       {verArchivadosPersonales ? 'Pedidos archivados' : 'Pedidos activos'}
                     </p>
                     <p className={`mt-1 text-xs ${muted}`}>
-                      El archivado solo oculta pedidos entregados o cancelados en tu cuenta.
+                      El archivado solo oculta pedidos entregados, cancelados o rechazados en tu cuenta.
                     </p>
                   </div>
                   <button
