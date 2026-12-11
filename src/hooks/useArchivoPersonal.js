@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { archivoPersonalRepository } from '../repositories/archivoPersonalRepository';
 
-export function useArchivoPersonal(tipo) {
+export function useArchivoPersonal(tipo, habilitado = true) {
   const [ids, setIds] = useState(new Set());
   const [error, setError] = useState('');
-  const [cargando, setCargando] = useState(true);
+  const [cargando, setCargando] = useState(habilitado);
 
   const cargar = useCallback(async () => {
+    if (!habilitado) return new Set();
     setCargando(true);
     try {
       const resultado = await archivoPersonalRepository.listarIds(tipo);
@@ -19,10 +20,17 @@ export function useArchivoPersonal(tipo) {
     } finally {
       setCargando(false);
     }
-  }, [tipo]);
+  }, [habilitado, tipo]);
 
   useEffect(() => {
     let vigente = true;
+    if (!habilitado) {
+      setIds(new Set());
+      setError('');
+      setCargando(false);
+      return () => { vigente = false; };
+    }
+
     setCargando(true);
     archivoPersonalRepository.listarIds(tipo)
       .then((resultado) => {
@@ -38,7 +46,7 @@ export function useArchivoPersonal(tipo) {
         if (vigente) setCargando(false);
       });
     return () => { vigente = false; };
-  }, [tipo]);
+  }, [habilitado, tipo]);
 
   const archivar = useCallback(async (registroId) => {
     const id = String(registroId);

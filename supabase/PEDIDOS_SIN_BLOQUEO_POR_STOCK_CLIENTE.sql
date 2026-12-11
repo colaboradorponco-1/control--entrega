@@ -22,8 +22,6 @@ DECLARE
   v_stock_unidades INT := 0;
   v_stock_kilos NUMERIC := 0;
   v_reservadas BIGINT := 0;
-  v_fecha_hoy DATE := (now() AT TIME ZONE 'America/La_Paz')::DATE;
-  v_avicola_activo BOOLEAN := FALSE;
 BEGIN
   IF COALESCE(public.get_user_rol(), '') NOT IN (
     'operador_planta', 'administrador', 'superadmin', 'superadministrador'
@@ -32,53 +30,13 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
-  SELECT EXISTS (
-    SELECT 1 FROM public.inventario_avicola_config WHERE id = 1
-  ) INTO v_avicola_activo;
-
-  IF v_avicola_activo THEN
-    SELECT
-      COALESCE(SUM(GREATEST(
-        COALESCE(a.unidades, 0)
-        + COALESCE(m.unidades_entrantes, 0)
-        - COALESCE(m.unidades_salientes, 0),
-        0
-      ))::INT, 0),
-      COALESCE(SUM(GREATEST(
-        COALESCE(a.kilos, 0)
-        + COALESCE(m.kilos_entrantes, 0)
-        - COALESCE(m.kilos_salientes, 0),
-        0
-      )), 0)
-    INTO v_stock_unidades, v_stock_kilos
-    FROM public.proveedores p
-    LEFT JOIN public.inventario_avicola_apertura a
-      ON a.proveedor_id = p.id
-    LEFT JOIN LATERAL (
-      SELECT
-        SUM(mov.unidades) FILTER (WHERE mov.tipo = 'ENTRADA')::INT AS unidades_entrantes,
-        SUM(mov.unidades) FILTER (WHERE mov.tipo = 'SALIDA')::INT AS unidades_salientes,
-        SUM(mov.kilos) FILTER (WHERE mov.tipo = 'ENTRADA') AS kilos_entrantes,
-        SUM(mov.kilos) FILTER (WHERE mov.tipo = 'SALIDA') AS kilos_salientes
-      FROM public.inventario_avicola_movimientos mov
-      WHERE mov.proveedor_id = p.id
-        AND mov.fecha >= (
-          SELECT fecha_inicio
-          FROM public.inventario_avicola_config
-          WHERE id = 1
-        )
-        AND mov.fecha <= v_fecha_hoy
-    ) m ON TRUE
-    WHERE p.activo IS DISTINCT FROM FALSE;
-  ELSE
-    SELECT
-      COALESCE(c.unidades_saldo, 0)::INT,
-      COALESCE(c.kilos_saldo, 0)
-    INTO v_stock_unidades, v_stock_kilos
-    FROM public.control_inventario_diario c
-    ORDER BY c.fecha DESC
-    LIMIT 1;
-  END IF;
+  SELECT
+    COALESCE(c.unidades_saldo, 0)::INT,
+    COALESCE(c.kilos_saldo, 0)
+  INTO v_stock_unidades, v_stock_kilos
+  FROM public.control_inventario_diario c
+  ORDER BY c.fecha DESC
+  LIMIT 1;
 
   SELECT COALESCE(SUM(ped.unidades), 0)::BIGINT
   INTO v_reservadas

@@ -4,18 +4,22 @@
 
 CREATE TABLE IF NOT EXISTS public.recepcion_devoluciones (
   recepcion_id INT PRIMARY KEY
-    REFERENCES public.recepcion_pollo(id) ON DELETE CASCADE,
+    REFERENCES public.recepcion_pollo(id) ON DELETE RESTRICT,
   estado_devolucion TEXT NOT NULL
     CHECK (estado_devolucion IN ('SIN_DEVOLUCIONES', 'CON_DEVOLUCIONES')),
   unidades_devueltas INT NOT NULL CHECK (unidades_devueltas >= 0),
   kilos_devueltos NUMERIC(10, 2) NOT NULL CHECK (kilos_devueltos >= 0),
   cajas_devueltas INT NOT NULL CHECK (cajas_devueltas >= 0),
+  fotos_devolucion TEXT[] NOT NULL DEFAULT '{}',
   peso_neto_devolucion NUMERIC(10, 2) NOT NULL CHECK (peso_neto_devolucion >= 0),
   peso_neto_final NUMERIC(10, 2) NOT NULL CHECK (peso_neto_final >= 0),
   unidades_finales INT NOT NULL CHECK (unidades_finales >= 0),
   confirmado_por UUID REFERENCES auth.users(id) ON DELETE SET NULL,
   confirmado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.recepcion_devoluciones
+  ADD COLUMN IF NOT EXISTS fotos_devolucion TEXT[] NOT NULL DEFAULT '{}';
 
 ALTER TABLE public.recepcion_devoluciones ENABLE ROW LEVEL SECURITY;
 
@@ -28,12 +32,15 @@ CREATE POLICY recepcion_devoluciones_lectura
 REVOKE ALL ON TABLE public.recepcion_devoluciones FROM PUBLIC, anon;
 GRANT SELECT ON TABLE public.recepcion_devoluciones TO authenticated;
 
+DROP FUNCTION IF EXISTS public.confirmar_devolucion_recepcion(INT, TEXT, INT, NUMERIC, INT);
+
 CREATE OR REPLACE FUNCTION public.confirmar_devolucion_recepcion(
   p_recepcion_id INT,
   p_modo TEXT,
   p_unidades_devueltas INT DEFAULT 0,
   p_kilos_devueltos NUMERIC DEFAULT 0,
-  p_cajas_devueltas INT DEFAULT 0
+  p_cajas_devueltas INT DEFAULT 0,
+  p_fotos_devolucion TEXT[] DEFAULT '{}'
 )
 RETURNS public.recepcion_devoluciones
 LANGUAGE plpgsql
@@ -49,6 +56,9 @@ DECLARE
   v_unidades_devueltas INT;
   v_kilos_devueltos NUMERIC(10, 2);
   v_cajas_devueltas INT;
+  v_fotos_devolucion TEXT[] := '{}';
+  v_foto TEXT;
+  v_prefijo_fotos TEXT;
 BEGIN
   IF auth.uid() IS NULL THEN
     RAISE EXCEPTION 'Debes iniciar sesion para confirmar la devolucion';
@@ -58,6 +68,31 @@ BEGIN
   END IF;
   IF p_modo IS NULL OR p_modo NOT IN ('SIN_DEVOLUCIONES', 'CON_DEVOLUCIONES') THEN
     RAISE EXCEPTION 'El tipo de cierre de devolucion no es valido';
+  END IF;
+  IF cardinality(COALESCE(p_fotos_devolucion, '{}')) > 4 THEN
+    RAISE EXCEPTION 'Se permiten como maximo 4 fotos de devolucion';
+  END IF;
+
+  v_prefijo_fotos := 'devolucion-' || p_recepcion_id || '-';
+  FOREACH v_foto IN ARRAY COALESCE(p_fotos_devolucion, '{}') LOOP
+    IF v_foto IS NULL OR btrim(v_foto) = '' THEN
+      CONTINUE;
+    END IF;
+    IF v_foto NOT LIKE v_prefijo_fotos || '%' THEN
+      RAISE EXCEPTION 'La foto no pertenece a esta devolucion';
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1
+        FROM storage.objects
+       WHERE bucket_id = 'evidencias'
+         AND name = v_foto
+    ) THEN
+      RAISE EXCEPTION 'Una foto no se subio, volvela a adjuntar';
+    END IF;
+    v_fotos_devolucion := array_append(v_fotos_devolucion, v_foto);
+  END LOOP;
+  IF p_modo = 'SIN_DEVOLUCIONES' AND cardinality(v_fotos_devolucion) > 0 THEN
+    RAISE EXCEPTION 'Solo se pueden adjuntar fotos cuando hay una devolucion';
   END IF;
 
   SELECT r.*
@@ -118,12 +153,12 @@ BEGIN
 
   INSERT INTO public.recepcion_devoluciones (
     recepcion_id, estado_devolucion, unidades_devueltas, kilos_devueltos,
-    cajas_devueltas, peso_neto_devolucion, peso_neto_final, unidades_finales,
+    cajas_devueltas, fotos_devolucion, peso_neto_devolucion, peso_neto_final, unidades_finales,
     confirmado_por
   )
   VALUES (
     p_recepcion_id, p_modo, v_unidades_devueltas, v_kilos_devueltos,
-    v_cajas_devueltas, v_peso_neto_devolucion, v_peso_neto_final,
+    v_cajas_devueltas, v_fotos_devolucion, v_peso_neto_devolucion, v_peso_neto_final,
     v_unidades_finales, auth.uid()
   )
   RETURNING * INTO v_devolucion;
@@ -132,9 +167,9 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.confirmar_devolucion_recepcion(INT, TEXT, INT, NUMERIC, INT)
+REVOKE ALL ON FUNCTION public.confirmar_devolucion_recepcion(INT, TEXT, INT, NUMERIC, INT, TEXT[])
   FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.confirmar_devolucion_recepcion(INT, TEXT, INT, NUMERIC, INT)
+GRANT EXECUTE ON FUNCTION public.confirmar_devolucion_recepcion(INT, TEXT, INT, NUMERIC, INT, TEXT[])
   TO authenticated;
 
 COMMENT ON TABLE public.recepcion_devoluciones IS

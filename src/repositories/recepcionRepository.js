@@ -3,6 +3,38 @@ import { evidenciasRepository } from './evidenciasRepository';
 import { esColumnaFaltante } from './columnaFalta';
 import { proveedoresRepository } from './proveedoresRepository';
 
+function errorConEstado(mensaje, status) {
+  const error = new Error(mensaje);
+  if (Number.isInteger(status)) error.status = status;
+  return error;
+}
+
+async function verificarApiLocalDevoluciones() {
+  let response;
+  try {
+    response = await fetch('/api/health', { cache: 'no-store' });
+  } catch (error) {
+    throw new Error(
+      'No se pudo conectar con la API local de devoluciones. Inicia el backend con "npm run dev:api". No se subieron fotos.',
+      { cause: error }
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(`La API local de devoluciones no está disponible (HTTP ${response.status}). No se subieron fotos.`);
+  }
+
+  let estado;
+  try {
+    estado = await response.json();
+  } catch (error) {
+    throw new Error('La API local devolvió una respuesta inválida. No se subieron fotos.', { cause: error });
+  }
+  if (estado?.status !== 'ok') {
+    throw new Error('La API local de devoluciones no está lista. No se subieron fotos.');
+  }
+}
+
 // Si la base todavia no tiene las columnas de evidencia, la pantalla
 // de planta no puede quedar en blanco: se listan los lotes igual, sin
 // las fotos. Al correr el SQL aparecen solas.
@@ -17,6 +49,7 @@ const CAMPOS_DEVOLUCION = `devolucion:recepcion_devoluciones (
           peso_neto_final,
           monto_final,
           unidades_finales,
+          fotos_devolucion,
           confirmado_en
         )`;
 
@@ -28,6 +61,7 @@ const CAMPOS_DEVOLUCION_FASE2 = `devolucion:recepcion_devoluciones (
           peso_neto_devolucion,
           peso_neto_final,
           unidades_finales,
+          fotos_devolucion,
           confirmado_en
         )`;
 
@@ -222,9 +256,9 @@ export const recepcionRepository = {
       throw new Error('El peso neto 1 debe ser mayor a cero');
     }
 
-    if (fotosExtra.length > 14) throw new Error('Solo se permiten 14 fotos de observación');
-    if (fotosLote.length < 1 || fotosLote.length > 7) {
-      throw new Error('Adjunta entre 1 y 7 fotos del lote');
+    if (fotosExtra.length > 8) throw new Error('Solo se permiten 8 fotos de observación');
+    if (fotosLote.length < 1 || fotosLote.length > 24) {
+      throw new Error('Adjunta entre 1 y 24 fotos del lote');
     }
 
     // Cada archivo sube a una carpeta con el numero de recibo,
@@ -277,58 +311,94 @@ export const recepcionRepository = {
       throw new Error('Inicia sesión nuevamente para confirmar la devolución.');
     }
 
+    const fotosDevolucion = datos.fotos_devolucion || [];
+    if (!Array.isArray(fotosDevolucion) || fotosDevolucion.length > 4) {
+      throw new Error('Solo se permiten 4 fotos de devolución.');
+    }
+    if (datos.modo !== 'CON_DEVOLUCIONES' && fotosDevolucion.length > 0) {
+      throw new Error('Las fotos solo se pueden adjuntar cuando hay una devolución.');
+    }
+    if (import.meta.env.DEV) await verificarApiLocalDevoluciones();
+
+    const datosConfirmacion = {
+      ...datos,
+      fotos_devolucion: await evidenciasRepository.subirFotosDevolucion(fotosDevolucion, recepcionId),
+    };
+
     let resultado;
-    if (import.meta.env.DEV) {
-      let response;
-      try {
-        response = await fetch(`/api/recepciones/${encodeURIComponent(recepcionId)}/devoluciones`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${sesionData.session.access_token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(datos),
-        });
-      } catch (error) {
-        throw new Error(
-          'No se pudo conectar con la API local de devoluciones. Inicia el backend con "npm run dev:api".',
-          { cause: error }
-        );
-      }
-
-      const contenido = await response.text();
-      try {
-        resultado = JSON.parse(contenido);
-      } catch {
-        if (response.status >= 500) {
-          throw new Error('No se pudo conectar con la API local de devoluciones.');
+    try {
+      if (import.meta.env.DEV) {
+        let response;
+        try {
+          response = await fetch(`/api/recepciones/${encodeURIComponent(recepcionId)}/devoluciones`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${sesionData.session.access_token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(datosConfirmacion),
+          });
+        } catch (error) {
+          throw new Error(
+            'No se pudo conectar con la API local de devoluciones. Inicia el backend con "npm run dev:api".',
+            { cause: error }
+          );
         }
-        throw new Error(`La API local devolvió una respuesta inválida (HTTP ${response.status}).`);
-      }
 
-      if (!response.ok) {
-        throw new Error(resultado.error || 'No se pudo guardar la devolución.');
-      }
-    } else {
-      const { data, error } = await supabase.functions.invoke('confirmar-devolucion', {
-        body: { ...datos, recepcion_id: recepcionId },
-        headers: { Authorization: `Bearer ${sesionData.session.access_token}` },
-      });
-
-      if (error) {
-        let mensaje = error.message || 'No se pudo guardar la devolución.';
-        if (error.context instanceof Response) {
-          const contenido = await error.context.text();
-          try {
-            const respuesta = JSON.parse(contenido);
-            if (typeof respuesta.error === 'string') mensaje = respuesta.error;
-          } catch {
-            if (!contenido) throw new Error(mensaje);
+        const contenido = await response.text();
+        try {
+          resultado = JSON.parse(contenido);
+        } catch {
+          if (response.status >= 500) {
+            throw errorConEstado('No se pudo conectar con la API local de devoluciones.', response.status);
           }
+          throw errorConEstado(
+            `La API local devolvió una respuesta inválida (HTTP ${response.status}).`,
+            response.status
+          );
         }
-        throw new Error(mensaje);
+
+        if (!response.ok) {
+          throw errorConEstado(resultado.error || 'No se pudo guardar la devolución.', response.status);
+        }
+      } else {
+        const { data, error } = await supabase.functions.invoke('confirmar-devolucion', {
+          body: { ...datosConfirmacion, recepcion_id: recepcionId },
+          headers: { Authorization: `Bearer ${sesionData.session.access_token}` },
+        });
+
+        if (error) {
+          let mensaje = error.message || 'No se pudo guardar la devolución.';
+          const status = error.context instanceof Response ? error.context.status : undefined;
+          if (error.context instanceof Response) {
+            const contenido = await error.context.text();
+            try {
+              const respuesta = JSON.parse(contenido);
+              if (typeof respuesta.error === 'string') mensaje = respuesta.error;
+            } catch {
+              if (!contenido) throw errorConEstado(mensaje, status);
+            }
+          }
+          throw errorConEstado(mensaje, status);
+        }
+        resultado = data;
       }
-      resultado = data;
+    } catch (error) {
+      if (error?.status >= 400 && error.status < 500) {
+        try {
+          await evidenciasRepository.eliminarVarias(datosConfirmacion.fotos_devolucion);
+        } catch (errorLimpieza) {
+          const detalle = errorLimpieza instanceof Error
+            ? errorLimpieza.message
+            : String(errorLimpieza);
+          const mensaje = error instanceof Error ? error.message : 'No se pudo guardar la devolución.';
+          throw new Error(
+            `${mensaje} Además, no se pudieron eliminar las fotos no guardadas: ${detalle}`,
+            { cause: errorLimpieza }
+          );
+        }
+      }
+      throw error;
     }
 
     if (!resultado?.devolucion) {

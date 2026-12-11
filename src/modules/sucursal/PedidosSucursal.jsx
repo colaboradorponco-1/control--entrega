@@ -6,6 +6,7 @@ import { pedidosRepository } from '../../repositories/pedidosRepository';
 import { authRepository } from '../../repositories/AuthRepository';
 import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
 import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
+import { useConfiguracionMultas } from '../../hooks/useConfiguracionMultas';
 import { evidenciasRepository } from '../../repositories/evidenciasRepository';
 import { supabase } from '../../config/supabaseClient';
 import {
@@ -16,13 +17,17 @@ import {
   Search, Download, TrendingUp
 } from 'lucide-react';
 import FotosObservaciones, { MAXIMO_FOTOS_OBSERVACIONES } from '../../components/FotosObservaciones';
-import FormularioRecepcion from '../../components/FormularioRecepcion';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import EntregasDirectas from './EntregasDirectas';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
 import Skeleton from '../../components/Skeleton';
 import { obtenerEstimacionPedido } from '../../utils/estimacionPedido';
-import { fechaHoyBolivia, fechaMananaBolivia, puedeCrearPedidoHastaLas16 } from '../../utils/horarioPedidos';
+import {
+  calcularMultaPedido,
+  evaluarHorarioPedido,
+  fechaHoyBolivia,
+  fechaMananaBolivia,
+} from '../../utils/horarioPedidos';
 import {
   calcularResumenPedidosSucursal,
   HORAS_REPORTE_ENTREGA,
@@ -68,7 +73,7 @@ const PASOS_SEGUIMIENTO = [
   { estado: 'EN_PREPARACION', label: 'Preparando' },
   { estado: 'LISTO', label: 'Listo' },
   { estado: 'RECOGIDO', label: 'En camino' },
-  { estado: 'ENTREGADO', label: 'Recibido' },
+  { estado: 'ENTREGADO', label: 'Entregado' },
 ];
 
 const FILTROS_ACTIVOS = [
@@ -94,7 +99,6 @@ export default function PedidosSucursal() {
   const [actualizando, setActualizando] = useState(false);
   const [actualizacionEnVivo, setActualizacionEnVivo] = useState(false);
   const [mensaje, setMensaje] = useState(null);
-  const [enviando, setEnviando] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());
   const [observacionesEntrega, setObservacionesEntrega] = useState({});
   const [modoEntrega, setModoEntrega] = useState({});
@@ -109,6 +113,7 @@ export default function PedidosSucursal() {
   const [errorAccion, setErrorAccion] = useState('');
   const [mostrarEmergencia, setMostrarEmergencia] = useState(false);
   const [enviandoEmergencia, setEnviandoEmergencia] = useState(false);
+  const [aceptaMultaEmergencia, setAceptaMultaEmergencia] = useState(false);
   const [formEmergencia, setFormEmergencia] = useState({
     unidades: '',
     fecha: fechaMananaBolivia(),
@@ -125,32 +130,15 @@ export default function PedidosSucursal() {
   const [seleccionados, setSeleccionados] = useState([]);
   const [procesandoMasivo, setProcesandoMasivo] = useState(false);
   const archivoPersonal = useArchivoPersonal(TIPOS_ARCHIVO_PERSONAL.PEDIDOS);
+  const {
+    configuracion: configuracionMultas,
+    error: errorConfiguracionMultas,
+    cargando: cargandoConfiguracionMultas,
+    ahoraServidor,
+  } = useConfiguracionMultas();
 
-  const [recibiendo, setRecibiendo] = useState(null);
-  const [formRecepcion, setFormRecepcion] = useState({
-    unidades_recibidas: '',
-    recibido_por: '',
-    observaciones: '',
-  });
-  const [foto, setFoto] = useState(null);
-  const [fotosExtra, setFotosExtra] = useState([]);
-  const [firma, setFirma] = useState(null);
   const [viendoEvidencia, setViendoEvidencia] = useState(null);
   const cargaEnCurso = useRef(false);
-
-  useEffect(() => {
-    if (!recibiendo) return undefined;
-    const overflowAnterior = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const cerrarConEscape = (evento) => {
-      if (evento.key === 'Escape' && !enviando) setRecibiendo(null);
-    };
-    document.addEventListener('keydown', cerrarConEscape);
-    return () => {
-      document.body.style.overflow = overflowAnterior;
-      document.removeEventListener('keydown', cerrarConEscape);
-    };
-  }, [recibiendo, enviando]);
 
   const card = darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-gray-200';
   const input = darkMode
@@ -170,7 +158,21 @@ export default function PedidosSucursal() {
           : 'bg-gray-50 border-gray-300 text-gray-500 hover:bg-gray-100'
     }`;
   const esSucursal = perfil?.roles?.nombre === 'sucursal';
-  const horarioPedidosAbierto = puedeCrearPedidoHastaLas16(ahora);
+  const errorHorarioPedido = errorConfiguracionMultas
+    || (!cargandoConfiguracionMultas && !configuracionMultas
+      ? 'No se recibió la configuración de horario y multas.'
+      : '');
+  const reglaHorarioEmergencia = configuracionMultas
+    ? evaluarHorarioPedido(ahoraServidor, configuracionMultas.hora_cierre)
+    : null;
+  const horarioPedidosAbierto = Boolean(reglaHorarioEmergencia?.abierto && !errorHorarioPedido);
+  const multaEmergencia = configuracionMultas
+    ? calcularMultaPedido(
+      ahoraServidor,
+      configuracionMultas.monto_por_minuto,
+      configuracionMultas.tope_maximo_bs ?? 150,
+    )
+    : 0;
   const esVistaAdmin = ['administrador', 'superadmin', 'superadministrador'].includes(perfil?.roles?.nombre);
   const esAdmin = perfil?.roles?.nombre === 'administrador';
 
@@ -375,25 +377,36 @@ export default function PedidosSucursal() {
 
   const emergenciaSolicitada = searchParams.get('emergencia');
   useEffect(() => {
-    if (emergenciaSolicitada !== '1') return;
+    if (emergenciaSolicitada !== '1' || cargandoConfiguracionMultas) return;
     setVista('pedidos');
-    if (puedeCrearPedidoHastaLas16()) {
+    if (errorHorarioPedido) {
+      setMensaje({ tipo: 'error', texto: errorHorarioPedido });
+    } else if (horarioPedidosAbierto) {
       setFormEmergencia({
         unidades: '',
         fecha: fechaMananaBolivia(),
         observaciones: '',
       });
+      setAceptaMultaEmergencia(false);
       setMostrarEmergencia(true);
     } else {
       setMensaje({
         tipo: 'error',
-        texto: 'Los pedidos de emergencia también deben registrarse antes de las 16:00, hora de Bolivia.',
+        texto: `El horario para pedidos de emergencia cerró a las ${configuracionMultas?.hora_cierre || 'hora configurada'}, hora de Bolivia.`,
       });
     }
     const parametrosRestantes = new URLSearchParams(searchParams);
     parametrosRestantes.delete('emergencia');
     setSearchParams(parametrosRestantes, { replace: true });
-  }, [emergenciaSolicitada, searchParams, setSearchParams]);
+  }, [
+    emergenciaSolicitada,
+    searchParams,
+    setSearchParams,
+    cargandoConfiguracionMultas,
+    errorHorarioPedido,
+    horarioPedidosAbierto,
+    configuracionMultas?.hora_cierre,
+  ]);
 
   // Cuando llegas desde un aviso (?pedido=12), abrimos el pedido
   // exacto: la pestana que corresponde, lo expandimos si esta en el
@@ -426,11 +439,6 @@ export default function PedidosSucursal() {
     setSearchParams({}, { replace: true });
     return () => clearTimeout(t);
   }, [pedidoObjetivo, pedidos, setSearchParams, archivoPersonal.ids]);
-
-  const unidadesRecibidas = Number(formRecepcion.unidades_recibidas) || 0;
-  const hayFaltantesEnRecepcion = Boolean(recibiendo) && unidadesRecibidas < recibiendo.unidades;
-  const excedeEnRecepcion = Boolean(recibiendo) && unidadesRecibidas > recibiendo.unidades;
-  const faltaObservacionFaltante = hayFaltantesEnRecepcion && !formRecepcion.observaciones.trim();
 
   const [seleccionadosParaAprobar, setSeleccionadosParaAprobar] = useState([]);
   const [aprobandoMasivo, setAprobandoMasivo] = useState(false);
@@ -473,16 +481,29 @@ export default function PedidosSucursal() {
 
   const handlePedidoEmergencia = async (e) => {
     e.preventDefault();
-    if (!puedeCrearPedidoHastaLas16()) {
-      setMostrarEmergencia(false);
+    if (errorHorarioPedido || !reglaHorarioEmergencia) {
       setMensaje({
         tipo: 'error',
-        texto: 'Los pedidos de emergencia también deben registrarse antes de las 16:00, hora de Bolivia.',
+        texto: errorHorarioPedido || 'No se pudo validar el horario del pedido.',
       });
       return;
     }
     if (!perfil?.sucursal_id) {
       setMensaje({ tipo: 'error', texto: 'No se pudo identificar tu sucursal.' });
+      return;
+    }
+    if (!reglaHorarioEmergencia.abierto) {
+      setMensaje({
+        tipo: 'error',
+        texto: `El horario para pedidos de emergencia cerró a las ${configuracionMultas.hora_cierre}, hora de Bolivia.`,
+      });
+      return;
+    }
+    if (reglaHorarioEmergencia.tardio && !aceptaMultaEmergencia) {
+      setMensaje({
+        tipo: 'error',
+        texto: `Debes aceptar la multa estimada de Bs ${multaEmergencia.toFixed(2)} para crear este pedido tardío.`,
+      });
       return;
     }
     const unidades = Number(formEmergencia.unidades);
@@ -505,11 +526,12 @@ export default function PedidosSucursal() {
         p_unidades: unidades,
         p_observaciones: formEmergencia.observaciones.trim() || 'PEDIDO DE EMERGENCIA',
         p_fecha: formEmergencia.fecha,
-        p_acepta_multa: false,
+        p_acepta_multa: reglaHorarioEmergencia.tardio && aceptaMultaEmergencia,
       });
       if (error) throw error;
       setMensaje({ tipo: 'exito', texto: `Pedido de emergencia #${data} creado y marcado como urgente para el dueño y operaciones.` });
       setMostrarEmergencia(false);
+      setAceptaMultaEmergencia(false);
       setFormEmergencia({ unidades: '', fecha: fechaMananaBolivia(), observaciones: '' });
       await cargar({ silencioso: true });
     } catch (err) {
@@ -645,90 +667,6 @@ export default function PedidosSucursal() {
       await cargar({ silencioso: true });
     } finally {
       setProcesandoMasivo(false);
-    }
-  };
-
-  const abrirRecepcion = (p) => {
-    setRecibiendo(p);
-    setFormRecepcion({
-      unidades_recibidas: String(p.unidades),
-      recibido_por: perfil?.nombre_completo || '',
-      observaciones: '',
-    });
-    setFoto(null);
-    setFirma(null);
-    setFotosExtra([]);
-  };
-
-  const handleRecepcion = async (e) => {
-    e.preventDefault();
-
-    if (!recibiendo || recibiendo.estado !== 'RECOGIDO') {
-      setMensaje({ tipo: 'error', texto: 'Solo puedes recibir un pedido que está en camino.' });
-      return;
-    }
-
-    const unidades = Number(formRecepcion.unidades_recibidas);
-    if (!Number.isInteger(unidades) || unidades < 0) {
-      setMensaje({ tipo: 'error', texto: 'Ingresa un número entero de unidades recibidas.' });
-      return;
-    }
-    if (unidades > recibiendo.unidades) {
-      setMensaje({
-        tipo: 'error',
-        texto: `No puedes recibir más de ${recibiendo.unidades} unidades. Corregí el número.`,
-      });
-      return;
-    }
-    if (!formRecepcion.recibido_por.trim()) {
-      setMensaje({ tipo: 'error', texto: 'Escribe el nombre de quien recibió el pedido' });
-      return;
-    }
-    if (!foto) {
-      setMensaje({ tipo: 'error', texto: 'Adjunta la foto de la entrega' });
-      return;
-    }
-    if (!firma) {
-      setMensaje({ tipo: 'error', texto: 'Falta la firma de quien recibió' });
-      return;
-    }
-
-    const faltantes = unidades < recibiendo.unidades;
-    if (faltantes && !formRecepcion.observaciones.trim()) {
-      setMensaje({ tipo: 'error', texto: 'Hay faltantes: escribe en observaciones qué faltó.' });
-      return;
-    }
-
-    try {
-      setEnviando(true);
-      await pedidosRepository.confirmarRecepcion(recibiendo.id, {
-        unidades_recibidas: unidades,
-        recibido_por: formRecepcion.recibido_por,
-        observaciones: formRecepcion.observaciones,
-        fotosExtra,
-        foto,
-        firma: evidenciasRepository.dataUrlABlob(firma),
-      });
-
-      setMensaje({
-        tipo: faltantes ? 'aviso' : 'exito',
-        texto: faltantes
-          ? `Recepción registrada con faltantes: pediste ${recibiendo.unidades} y recibiste ${unidades}`
-          : 'Recepción registrada con foto y firma. El pedido quedó entregado.',
-      });
-      const pedidoRecibidoId = recibiendo.id;
-      setRecibiendo(null);
-      await cargar({ silencioso: true });
-      setVista('historial');
-      setVerArchivadosPersonales(false);
-      setFechaDesde('');
-      setFechaHasta('');
-      setBusquedaHistorial('');
-      setExpandidoHistorial(pedidoRecibidoId);
-    } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo registrar la recepción' });
-    } finally {
-      setEnviando(false);
     }
   };
 
@@ -983,8 +921,6 @@ export default function PedidosSucursal() {
     const progreso = pasoActual < 0 ? 0 : (pasoActual / (PASOS_SEGUIMIENTO.length - 1)) * 100;
     // Solo se cuenta lo que ya salio de la planta, que es lo unico
     // que la base acepta como entregado.
-    const falta = p.estado === 'RECOGIDO';
-
     return (
       <div key={p.id} data-pedido-id={p.id} className={`${card} border rounded-2xl p-2.5`}>
         <div className="flex items-start gap-3">
@@ -1197,15 +1133,6 @@ export default function PedidosSucursal() {
                   </div>
                 )}
               </div>
-            )}
-
-            {falta && esSucursal && (
-              <button
-                onClick={() => abrirRecepcion(p)}
-                className="mt-3 w-full flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2.5 rounded-xl text-sm font-bold transition shadow-lg shadow-emerald-500/20"
-              >
-                <PackageCheck size={16} /> Recibir pedido
-              </button>
             )}
 
             {renderReporteEntrega(p, recepcion, reporte)}
@@ -1609,13 +1536,28 @@ export default function PedidosSucursal() {
                     fecha: fechaMananaBolivia(),
                     observaciones: '',
                   });
+                  setAceptaMultaEmergencia(false);
                   setMostrarEmergencia(true);
                 }}
-                disabled={!horarioPedidosAbierto}
-                title={!horarioPedidosAbierto ? 'Los pedidos cierran a las 16:00, hora de Bolivia.' : undefined}
+                disabled={cargandoConfiguracionMultas || Boolean(errorHorarioPedido) || !horarioPedidosAbierto}
+                title={errorHorarioPedido
+                  ? 'No se pudo consultar la configuración del horario.'
+                  : cargandoConfiguracionMultas
+                    ? 'Consultando el horario del servidor...'
+                    : !horarioPedidosAbierto
+                      ? `Los pedidos cierran a las ${configuracionMultas?.hora_cierre || 'hora configurada'}, hora de Bolivia.`
+                      : undefined}
                 className="flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-500 transition hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                🚨 {horarioPedidosAbierto ? 'Pedido de emergencia' : 'Pedidos cerrados'}
+                🚨 {cargandoConfiguracionMultas
+                  ? 'Verificando horario...'
+                  : errorHorarioPedido
+                    ? 'Horario no disponible'
+                    : !horarioPedidosAbierto
+                      ? 'Pedidos cerrados'
+                      : reglaHorarioEmergencia?.tardio
+                        ? 'Pedido de emergencia con multa'
+                        : 'Pedido de emergencia'}
               </button>
             )}
             {esSucursal && (
@@ -1659,6 +1601,18 @@ export default function PedidosSucursal() {
       </header>
 
       <main className="max-w-4xl mx-auto px-4 md:px-6 py-5 space-y-5">
+        {esSucursal && errorHorarioPedido && (
+          <div
+            role="alert"
+            className={`rounded-xl border p-3 text-sm ${
+              darkMode
+                ? 'border-red-500/40 bg-red-950/30 text-red-200'
+                : 'border-red-200 bg-red-50 text-red-800'
+            }`}
+          >
+            No se pudo validar el horario ni la multa de los pedidos de emergencia. {errorHorarioPedido}
+          </div>
+        )}
         {archivoPersonal.error && (
           <div className={`mb-4 rounded-xl border p-3 text-sm ${darkMode ? 'border-amber-500/40 bg-amber-950/30 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
             No se pudo cargar el archivo personal. Ejecuta ARCHIVO_PERSONAL_HISTORIALES.sql en Supabase. {archivoPersonal.error}
@@ -2139,9 +2093,9 @@ export default function PedidosSucursal() {
                 <p className={`mt-1 text-xs ${muted}`}>
                   Crea un pedido urgente para tu sucursal. Aparecerá marcado como emergencia para el dueño y operaciones.
                 </p>
-                {!horarioPedidosAbierto && (
+                {configuracionMultas && !horarioPedidosAbierto && (
                   <p className="mt-2 text-xs font-semibold text-red-500">
-                    El plazo para pedidos de emergencia cerró a las 16:00, hora de Bolivia.
+                    El horario para pedidos de emergencia cerró a las {configuracionMultas.hora_cierre}, hora de Bolivia.
                   </p>
                 )}
               </div>
@@ -2185,6 +2139,30 @@ export default function PedidosSucursal() {
               className={`w-full px-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
             />
 
+            {reglaHorarioEmergencia?.tardio && (
+              <div className={`mt-4 rounded-xl border p-3 ${
+                darkMode
+                  ? 'border-amber-500/40 bg-amber-950/30 text-amber-200'
+                  : 'border-amber-200 bg-amber-50 text-amber-900'
+              }`}>
+                <p className="text-sm font-bold">
+                  Pedido fuera de horario. Multa estimada: Bs {multaEmergencia.toFixed(2)}.
+                </p>
+                <p className="mt-1 text-xs">
+                  El monto final se calcula en el servidor al registrar el pedido.
+                </p>
+                <label className="mt-3 flex cursor-pointer items-start gap-2 text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={aceptaMultaEmergencia}
+                    onChange={(e) => setAceptaMultaEmergencia(e.target.checked)}
+                    className="mt-0.5 accent-amber-600"
+                  />
+                  <span>Acepto la multa estimada para este pedido.</span>
+                </label>
+              </div>
+            )}
+
             <div className="mt-5 flex gap-2">
               <button
                 type="button"
@@ -2195,6 +2173,7 @@ export default function PedidosSucursal() {
                     fecha: fechaMananaBolivia(),
                     observaciones: '',
                   });
+                  setAceptaMultaEmergencia(false);
                 }}
                 className={`flex-1 px-4 py-2.5 rounded-xl text-sm font-bold border transition ${
                   darkMode
@@ -2206,10 +2185,26 @@ export default function PedidosSucursal() {
               </button>
               <button
                 type="submit"
-                disabled={enviandoEmergencia || !horarioPedidosAbierto}
+                disabled={
+                  enviandoEmergencia
+                  || cargandoConfiguracionMultas
+                  || Boolean(errorHorarioPedido)
+                  || !horarioPedidosAbierto
+                  || (Boolean(reglaHorarioEmergencia?.tardio) && !aceptaMultaEmergencia)
+                }
                 className="flex-1 px-4 py-2.5 rounded-xl text-sm font-bold text-white bg-red-600 hover:bg-red-700 transition disabled:opacity-50"
               >
-                {enviandoEmergencia ? 'Enviando...' : horarioPedidosAbierto ? 'Crear emergencia' : 'Pedidos cerrados'}
+                {enviandoEmergencia
+                  ? 'Enviando...'
+                  : cargandoConfiguracionMultas
+                    ? 'Verificando horario...'
+                    : !horarioPedidosAbierto
+                      ? 'Pedidos cerrados'
+                      : reglaHorarioEmergencia?.tardio
+                        ? aceptaMultaEmergencia
+                          ? 'Aceptar multa y crear'
+                          : 'Acepta la multa para continuar'
+                        : 'Crear emergencia'}
               </button>
             </div>
           </form>
@@ -2383,42 +2378,6 @@ export default function PedidosSucursal() {
               </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {recibiendo && (
-        <div
-          className="fixed inset-0 z-[55] flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm md:p-5"
-          onMouseDown={(evento) => {
-            if (evento.target === evento.currentTarget && !enviando) setRecibiendo(null);
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="titulo-recepcion-pedido"
-            className={`max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl ${card}`}
-          >
-            <FormularioRecepcion
-              pedido={recibiendo}
-              form={formRecepcion}
-              onForm={setFormRecepcion}
-              onFoto={setFoto}
-              onFirma={setFirma}
-              fotosExtra={fotosExtra}
-              onFotosExtra={setFotosExtra}
-              onSubmit={handleRecepcion}
-              onCancel={() => {
-                if (!enviando) setRecibiendo(null);
-              }}
-              onError={(texto) => setMensaje({ tipo: 'error', texto })}
-              enviando={enviando}
-              hayFaltantes={hayFaltantesEnRecepcion}
-              excede={excedeEnRecepcion}
-              faltaObservacion={faltaObservacionFaltante}
-              theme={{ input, label, muted, strong, bordeInput, hoja: card }}
-            />
-          </section>
         </div>
       )}
 

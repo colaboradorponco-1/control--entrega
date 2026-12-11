@@ -17,13 +17,53 @@ export const fechaMananaBolivia = (instante = Date.now()) => {
   return `${manana.getUTCFullYear()}-${mes}-${dia}`;
 };
 
-export const puedeCrearPedidoHastaLas16 = (instante = Date.now()) => {
+export const obtenerHoraBolivia = (instante = Date.now()) => {
   const partes = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'America/La_Paz',
     hour: '2-digit',
     minute: '2-digit',
+    second: '2-digit',
     hourCycle: 'h23',
   }).formatToParts(new Date(instante));
   const valor = (tipo) => Number(partes.find((parte) => parte.type === tipo)?.value);
-  return valor('hour') * 60 + valor('minute') < 16 * 60;
+  return {
+    hora: valor('hour'),
+    minuto: valor('minute'),
+    segundo: valor('second'),
+  };
+};
+
+export const evaluarHorarioPedido = (instante, horaCierre = '22:30') => {
+  const { hora, minuto, segundo } = obtenerHoraBolivia(instante);
+  const segundosActuales = (hora * 60 * 60) + (minuto * 60) + segundo;
+  const segundosInicioMulta = (16 * 60 * 60) + (1 * 60);
+  const [horaCierreNumero, minutoCierreNumero] = horaCierre.split(':').map(Number);
+  const segundosCierre = (horaCierreNumero * 60 * 60) + (minutoCierreNumero * 60);
+
+  return {
+    abierto: segundosActuales <= segundosCierre,
+    tardio: segundosActuales >= segundosInicioMulta && segundosActuales <= segundosCierre,
+    cerrado: segundosActuales > segundosCierre,
+  };
+};
+
+export const calcularMultaPedido = (
+  instante,
+  montoPorMinuto = 1,
+  topeMaximo = 150,
+) => {
+  const { hora, minuto, segundo } = obtenerHoraBolivia(instante);
+  const segundosActuales = (hora * 60 * 60) + (minuto * 60) + segundo;
+  const segundosInicioMulta = (16 * 60 * 60) + (1 * 60);
+  if (segundosActuales < segundosInicioMulta) return 0;
+
+  const segundosDesdeLasCuatro = segundosActuales - (16 * 60 * 60);
+  const minutosRetraso = Math.ceil(segundosDesdeLasCuatro / 60);
+  const monto = Math.min(minutosRetraso * Number(montoPorMinuto), Number(topeMaximo));
+  return Math.round((monto + Number.EPSILON) * 100) / 100;
+};
+
+export const puedeCrearPedidoHastaLas16 = (instante = Date.now()) => {
+  const { hora, minuto } = obtenerHoraBolivia(instante);
+  return hora * 60 + minuto < 16 * 60;
 };

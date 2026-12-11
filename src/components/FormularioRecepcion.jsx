@@ -45,9 +45,9 @@ export default function FormularioRecepcion({
     >
       <div className="flex items-start justify-between gap-2">
         <div>
-          <p id="titulo-recepcion-pedido" className={`text-xs font-black ${strong}`}>Recibir pedido #{pedido.id}</p>
+          <p id="titulo-recepcion-pedido" className={`text-xs font-black ${strong}`}>Registrar entrega del pedido #{pedido.id}</p>
           <p className={`text-[11px] ${muted}`}>
-            Pediste {pedido.unidades} unidades. Contá lo que llegó y firmá el comprobante.
+            La sucursal pidió {pedido.unidades} unidades. Registra cuántas llegaron y solicita la firma de quien recibe.
           </p>
         </div>
         <button
@@ -163,7 +163,7 @@ export default function FormularioRecepcion({
           className="flex-1 flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-white px-3 py-2.5 rounded-xl text-xs font-bold transition shadow-lg shadow-emerald-500/20"
         >
           {enviando ? <Loader2 size={15} className="animate-spin" /> : <FileCheck2 size={15} />}
-          Firmar y confirmar
+          Firmar y registrar entrega
         </button>
       </div>
 

@@ -54,6 +54,7 @@ export default function PedidosPlanta() {
       subtitulo="Pedidos que la planta debe preparar"
       color="bg-blue-500/15 border-blue-500/25 text-blue-500"
       acciones={esOperadorPlanta ? ACCIONES_PLANTA : []}
+      mostrarResumenPedidosPorCompletar
     />
   );
 }

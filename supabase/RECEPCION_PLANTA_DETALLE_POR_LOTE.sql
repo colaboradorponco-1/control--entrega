@@ -202,8 +202,8 @@ BEGIN
   END IF;
 
   v_prefijo := 'lote-' || btrim(p_numero_recibo) || '-';
-  v_fotos_lote := public.validar_fotos_recepcion(p_fotos_lote, v_prefijo, 7);
-  v_fotos_extra := public.validar_fotos_recepcion(p_fotos_extra, v_prefijo, 14);
+  v_fotos_lote := public.validar_fotos_recepcion(p_fotos_lote, v_prefijo, 24);
+  v_fotos_extra := public.validar_fotos_recepcion(p_fotos_extra, v_prefijo, 8);
 
   IF cardinality(v_fotos_lote) < 1 THEN
     RAISE EXCEPTION 'Adjunta al menos una foto del lote';

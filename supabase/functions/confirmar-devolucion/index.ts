@@ -41,6 +41,14 @@ Deno.serve(async (request) => {
   if (!Number.isSafeInteger(recepcionId) || recepcionId < 1) {
     return reply({ error: 'El identificador del recibo no es válido.' }, 400)
   }
+  const fotosDevolucion = body.fotos_devolucion ?? []
+  if (
+    !Array.isArray(fotosDevolucion)
+    || fotosDevolucion.length > 4
+    || fotosDevolucion.some((foto: unknown) => typeof foto !== 'string')
+  ) {
+    return reply({ error: 'Adjunta como máximo 4 fotos válidas de devolución.' }, 400)
+  }
 
   const supabase = createClient(supabaseUrl, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -92,6 +100,7 @@ Deno.serve(async (request) => {
         p_unidades_devueltas: calculo.unidades_devueltas,
         p_kilos_devueltos: calculo.kilos_devueltos,
         p_cajas_devueltas: calculo.cajas_devueltas,
+        p_fotos_devolucion: fotosDevolucion,
       }
     )
 

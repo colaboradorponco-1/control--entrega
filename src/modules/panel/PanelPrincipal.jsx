@@ -8,7 +8,7 @@ import InstalarAplicacion from '../../components/InstalarAplicacion';
 import EditarPerfil from '../perfil/EditarPerfil';
 import {
   AlertTriangle, ArrowRight, Bell, Boxes, Crown, FileSpreadsheet, FileText, History, LayoutDashboard,
-  LogOut, MapPin, Moon, PackageCheck, Route, ShieldCheck, ShoppingCart, Store, Sun, TrendingUp,
+  DollarSign, LogOut, MapPin, Moon, PackageCheck, Route, ShieldCheck, ShoppingCart, Store, Sun, TrendingUp,
   Truck, UserCog, Users, Warehouse, ClipboardList,
 } from 'lucide-react';
 
@@ -29,6 +29,7 @@ const PANELES_POR_ROL = {
       { titulo: 'Dueños', detalle: 'Administra dueños y sus sucursales.', ruta: '/duenos', icono: Crown },
       { titulo: 'Proveedores', detalle: 'Crea, edita, activa, desactiva y elimina proveedores.', ruta: '/proveedores', icono: Truck },
       { titulo: 'Revisiones y Multas', detalle: 'Crea registros, asigna un ayudante y consulta su envío al dueño.', ruta: '/revisiones-dueno', icono: FileText },
+      { titulo: 'Recargo fuera de horario', detalle: 'Configura la tarifa por minuto y el cierre de pedidos tardíos.', ruta: '/superadmin/configuracion-multas', icono: DollarSign },
       { titulo: 'Reporte Rosticero', detalle: 'Reportes diarios de pollos rostizados.', ruta: '/rosticero', icono: ClipboardList },
       { titulo: 'Auditoría', detalle: 'Consulta el registro de actividad del sistema.', ruta: '/auditoria', icono: FileText },
     ],

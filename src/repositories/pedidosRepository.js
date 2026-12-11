@@ -217,6 +217,98 @@ export const pedidosRepository = {
     }));
   },
 
+  async listarResumenPedidosPorCompletar() {
+    const tamanoPaginaSolicitado = 500;
+    const { data: primeraPagina, error, count } = await supabase
+      .from('pedidos')
+      .select('id, fecha, unidades, estado, sucursal_id, sucursales(nombre, sector)', { count: 'exact' })
+      .in('estado', ['APROBADO', 'EN_PREPARACION'])
+      .order('id', { ascending: true })
+      .range(0, tamanoPaginaSolicitado - 1);
+
+    if (error) throw error;
+    if (!Number.isInteger(count)) {
+      throw new Error('No se pudo obtener el total de pedidos por completar.');
+    }
+
+    const primera = primeraPagina || [];
+    if (count > 0 && !primera.length) {
+      throw new Error('No se pudo completar la carga de pedidos por completar.');
+    }
+
+    const tamanoPagina = primera.length;
+    const iniciosRestantes = [];
+    for (let inicio = tamanoPagina; inicio < count; inicio += tamanoPagina) {
+      iniciosRestantes.push(inicio);
+    }
+
+    const paginasRestantes = await Promise.all(iniciosRestantes.map(async (inicio) => {
+      const { data, error: errorPagina } = await supabase
+        .from('pedidos')
+        .select('id, fecha, unidades, estado, sucursal_id, sucursales(nombre, sector)')
+        .in('estado', ['APROBADO', 'EN_PREPARACION'])
+        .order('id', { ascending: true })
+        .range(inicio, inicio + tamanoPagina - 1);
+
+      if (errorPagina) throw errorPagina;
+      const pagina = data || [];
+      const cantidadEsperada = Math.min(tamanoPagina, count - inicio);
+      if (pagina.length !== cantidadEsperada) {
+        throw new Error('No se pudo completar la carga de pedidos por completar.');
+      }
+      return pagina;
+    }));
+
+    const totalesPorFecha = new Map();
+    for (const pedido of [primera, ...paginasRestantes].flat()) {
+      if (!pedido.fecha) {
+        throw new Error(`El pedido #${pedido.id} no tiene fecha requerida.`);
+      }
+
+      const unidades = Number(pedido.unidades);
+      if (!Number.isFinite(unidades)) {
+        throw new Error(`El pedido #${pedido.id} tiene una cantidad inválida.`);
+      }
+
+      const total = totalesPorFecha.get(pedido.fecha) || {
+        fecha: pedido.fecha,
+        cantidadPedidos: 0,
+        totalUnidades: 0,
+        sucursales: new Map(),
+      };
+      total.cantidadPedidos += 1;
+      total.totalUnidades += unidades;
+
+      const nombreSucursal = pedido.sucursales?.nombre || 'Sucursal no identificada';
+      const claveSucursal = String(pedido.sucursal_id ?? nombreSucursal);
+      const detalleSucursal = total.sucursales.get(claveSucursal) || {
+        sucursalId: pedido.sucursal_id ?? null,
+        nombre: nombreSucursal,
+        sector: pedido.sucursales?.sector || '',
+        cantidadPedidos: 0,
+        totalUnidades: 0,
+        pedidos: [],
+      };
+      detalleSucursal.cantidadPedidos += 1;
+      detalleSucursal.totalUnidades += unidades;
+      detalleSucursal.pedidos.push({
+        id: pedido.id,
+        unidades,
+        estado: pedido.estado,
+      });
+      total.sucursales.set(claveSucursal, detalleSucursal);
+
+      totalesPorFecha.set(pedido.fecha, total);
+    }
+
+    return [...totalesPorFecha.values()]
+      .map(({ sucursales, ...total }) => ({
+        ...total,
+        sucursales: [...sucursales.values()].sort((a, b) => a.nombre.localeCompare(b.nombre)),
+      }))
+      .sort((a, b) => a.fecha.localeCompare(b.fecha));
+  },
+
   async obtenerDisponibilidadPedidosPlanta() {
     const { data, error } = await supabase.rpc('obtener_disponibilidad_pedidos_planta');
     if (error) throw error;
@@ -226,33 +318,6 @@ export const pedidosRepository = {
       unidades_disponibles: 0,
       kilos_stock: 0,
     };
-  },
-
-  async inventarioAvicolaEstaIniciado() {
-    const { data, error } = await supabase
-      .from('inventario_avicola_config')
-      .select('id')
-      .eq('id', 1)
-      .maybeSingle();
-    if (error) throw error;
-    return Boolean(data);
-  },
-
-  async listarInventarioPorAvicola({ desde, hasta }) {
-    const { data, error } = await supabase.rpc('listar_inventario_por_avicola', {
-      p_desde: desde,
-      p_hasta: hasta,
-    });
-    if (error) throw error;
-    return data || [];
-  },
-
-  async iniciarInventarioPorAvicola({ fechaInicio, saldos }) {
-    const { error } = await supabase.rpc('iniciar_inventario_por_avicola', {
-      p_fecha_inicio: fechaInicio,
-      p_saldos: saldos,
-    });
-    if (error) throw error;
   },
 
   async listarSucursalesParaPedidoDueno() {
@@ -351,12 +416,12 @@ export const pedidosRepository = {
   },
 
   // Registrar la salida del pollo hacia la sucursal.
-  // Peso, con quien va, foto y firma: si falta algo, la base no deja cerrar la carga.
+  // La salida se registra por unidades; se conserva el nombre, evidencia y ETA.
   async despachar(pedidoId, datos) {
     const {
-      unidades, kilos, transportista,
+      unidades, transportista,
       entregado_por, observaciones, foto, firma, fotosExtra, ubicacion,
-      tiempoEstimadoMinutos, asignaciones,
+      tiempoEstimadoMinutos,
     } = datos;
 
     const rutas = await evidenciasRepository.subirVarias({
@@ -366,10 +431,10 @@ export const pedidosRepository = {
 
     const rutasExtra = await evidenciasRepository.subirFotosExtra(fotosExtra, `pedido-${pedidoId}`);
 
-    const { data, error } = await supabase.rpc('despachar_pedido_con_avicolas', {
+    const { data, error } = await supabase.rpc('despachar_pedido', {
       p_pedido_id: pedidoId,
       p_unidades: Number(unidades),
-      p_kilos: Number(kilos),
+      p_kilos: null,
       p_precio_por_kilo: null,
       p_transportista: transportista?.trim() || null,
       p_foto_url: rutas.foto ?? null,
@@ -380,7 +445,6 @@ export const pedidosRepository = {
       p_latitude: ubicacion?.lat ?? null,
       p_longitud: ubicacion?.longitude ?? null,
       p_tiempo_estimado_minutos: Number(tiempoEstimadoMinutos),
-      p_asignaciones: asignaciones,
     });
 
     if (error) throw error;
@@ -400,12 +464,26 @@ export const pedidosRepository = {
     return data;
   },
 
-  async actualizarTiempoPreparacion(pedidoId, tiempoEstimadoMinutos) {
-    const { error } = await supabase.rpc('actualizar_tiempo_preparacion_pedido', {
-      p_pedido_id: pedidoId,
+  async actualizarTiempoPreparacionDeFecha(fecha, tiempoEstimadoMinutos) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha || '')) {
+      throw new Error('Selecciona una fecha válida.');
+    }
+    if (!Number.isInteger(tiempoEstimadoMinutos)
+      || tiempoEstimadoMinutos < 1
+      || tiempoEstimadoMinutos > 1440) {
+      throw new Error('El tiempo estimado debe estar entre 1 y 1440 minutos.');
+    }
+
+    const { data, error } = await supabase.rpc('actualizar_tiempo_preparacion_pedidos_fecha', {
+      p_fecha: fecha,
       p_tiempo_estimado_minutos: tiempoEstimadoMinutos,
     });
     if (error) throw error;
+    const cantidadActualizada = Number(data);
+    if (!Number.isSafeInteger(cantidadActualizada) || cantidadActualizada < 0) {
+      throw new Error('No se pudo confirmar cuántos pedidos recibieron el tiempo estimado.');
+    }
+    return cantidadActualizada;
   },
 
   // Solo el dueño puede cancelar un pedido pendiente de una sucursal asignada.

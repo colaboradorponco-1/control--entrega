@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -11,9 +11,9 @@ import FirmaCanvas from '../../components/FirmaCanvas';
 import FotosObservaciones from '../../components/FotosObservaciones';
 import { exportarAExcel, exportarAPDF } from '../../utils/exportUtils';
 import {
-  Archive, ArchiveRestore, ArrowLeft, CalendarDays, CheckCircle, Download,
-  AlertCircle, DollarSign, Eye, FileText, LogOut, Moon, PackagePlus,
-  Printer, RotateCcw, Search, ShoppingCart, Sun, User, X,
+  Archive, ArchiveRestore, ArrowLeft, CalendarDays, CheckCircle, ChevronLeft, ChevronRight, Download,
+  AlertCircle, DollarSign, FileText, LogOut, Moon, PackagePlus,
+  FolderOpen, Printer, RotateCcw, Search, ShoppingCart, Sun, User, X,
 } from 'lucide-react';
 
 const fechaLocal = () => {
@@ -116,7 +116,11 @@ export default function RecepcionPollo() {
     kilos: '',
     cajas: '',
   });
+  const [fotosDevolucion, setFotosDevolucion] = useState([]);
   const [procesandoDevolucionId, setProcesandoDevolucionId] = useState(null);
+  const galeriaAbierta = Boolean(viendo);
+  const solicitudGaleriaRef = useRef(0);
+  const deslizamientoGaleriaRef = useRef(null);
 
   const calculoDevolucion = useMemo(() => {
     if (
@@ -226,6 +230,15 @@ export default function RecepcionPollo() {
     const t = setTimeout(() => setMensaje(null), mensaje.duracionMs || 5000);
     return () => clearTimeout(t);
   }, [mensaje]);
+
+  useEffect(() => {
+    if (!galeriaAbierta) return undefined;
+    const overflowAnterior = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = overflowAnterior;
+    };
+  }, [galeriaAbierta]);
 
   const total = useMemo(() => {
     const k = Number(kilos);
@@ -349,8 +362,8 @@ export default function RecepcionPollo() {
       setMensaje({ tipo: 'error', texto: 'Adjunta al menos una foto del lote que está llegando' });
       return;
     }
-    if (fotosLote.length > 7 || fotosExtra.length > 14) {
-      setMensaje({ tipo: 'error', texto: 'El máximo es 7 fotos del lote y 14 fotos de observación' });
+    if (fotosLote.length > 24 || fotosExtra.length > 8) {
+      setMensaje({ tipo: 'error', texto: 'El máximo es 24 fotos del lote y 8 fotos de observación' });
       return;
     }
     if (!firmaEntrega) {
@@ -400,14 +413,53 @@ export default function RecepcionPollo() {
     }
   };
 
-  const verEvidencia = async (tipo, ruta) => {
+  const abrirGaleriaEvidencia = async (tipo, fotos, indice = 0) => {
+    if (indice < 0 || indice >= fotos.length) return;
+    const solicitud = solicitudGaleriaRef.current + 1;
+    solicitudGaleriaRef.current = solicitud;
+    setViendo({ tipo, fotos, indice, url: null, cargando: true });
+
     try {
-      const url = await recepcionRepository.verEvidencia(ruta);
-      if (url) setViendo({ tipo, url });
+      const url = await recepcionRepository.verEvidencia(fotos[indice].ruta);
+      if (!url) throw new Error('No se pudo abrir la foto.');
+      if (solicitud === solicitudGaleriaRef.current) {
+        setViendo({ tipo, fotos, indice, url, cargando: false });
+      }
     } catch (err) {
+      if (solicitud !== solicitudGaleriaRef.current) return;
+      setViendo(null);
       console.error('No se pudo abrir la evidencia:', err);
       setMensaje({ tipo: 'error', texto: err.message || 'No se pudo abrir la evidencia' });
     }
+  };
+
+  const cerrarGaleriaEvidencia = () => {
+    solicitudGaleriaRef.current += 1;
+    deslizamientoGaleriaRef.current = null;
+    setViendo(null);
+  };
+
+  const iniciarDeslizamientoGaleria = (event) => {
+    if (event.touches.length !== 1) {
+      deslizamientoGaleriaRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    deslizamientoGaleriaRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const terminarDeslizamientoGaleria = (event) => {
+    const inicio = deslizamientoGaleriaRef.current;
+    deslizamientoGaleriaRef.current = null;
+    if (!inicio || !viendo || viendo.cargando || event.changedTouches.length !== 1) return;
+
+    const touch = event.changedTouches[0];
+    const cambioX = touch.clientX - inicio.x;
+    const cambioY = touch.clientY - inicio.y;
+    if (Math.abs(cambioX) < 48 || Math.abs(cambioX) <= Math.abs(cambioY)) return;
+
+    const siguienteIndice = viendo.indice + (cambioX < 0 ? 1 : -1);
+    abrirGaleriaEvidencia(viendo.tipo, viendo.fotos, siguienteIndice);
   };
 
   const confirmarDevolucion = async (row, datos, cerrarModal = false) => {
@@ -420,7 +472,7 @@ export default function RecepcionPollo() {
       setHistorial((actual) => actual.map((registro) => (
         registro.id === row.id ? { ...registro, devolucion } : registro
       )));
-      if (cerrarModal) setDevolucionSeleccionada(null);
+      if (cerrarModal) cerrarModalDevolucion();
       const pagoFinal = obtenerMontoFinal(row, devolucion);
       setMensaje({
         tipo: 'exito',
@@ -439,7 +491,13 @@ export default function RecepcionPollo() {
   const abrirModalDevolucion = (row) => {
     setMensaje(null);
     setFormDevolucion({ unidades: '', kilos: '', cajas: '' });
+    setFotosDevolucion([]);
     setDevolucionSeleccionada(row);
+  };
+
+  const cerrarModalDevolucion = () => {
+    setDevolucionSeleccionada(null);
+    setFotosDevolucion([]);
   };
 
   const guardarDevolucionModal = async (e) => {
@@ -470,6 +528,7 @@ export default function RecepcionPollo() {
       unidades_devueltas: unidadesDevueltas,
       kilos_devueltos: kilosDevueltos,
       cajas_devueltas: cajasDevueltas,
+      fotos_devolucion: fotosDevolucion,
     }, true);
   };
 
@@ -910,7 +969,7 @@ export default function RecepcionPollo() {
                 fotos={fotosLote}
                 onCambio={setFotosLote}
                 etiqueta="Fotos del lote"
-                maximo={7}
+                maximo={24}
                 theme={{ borde: input, texto: label, tenue: muted, hoja: card }}
                 onError={(texto) => setMensaje({ tipo: 'error', texto })}
               />
@@ -952,7 +1011,7 @@ export default function RecepcionPollo() {
               fotos={fotosExtra}
               onCambio={setFotosExtra}
               etiqueta="Fotos de observación"
-              maximo={14}
+              maximo={8}
               onError={(texto) => setMensaje({ tipo: 'error', texto })}
               theme={{ borde: input, texto: label, tenue: muted, hoja: card }}
             />
@@ -1078,6 +1137,24 @@ export default function RecepcionPollo() {
                 <tbody className={`divide-y text-sm ${darkMode ? 'divide-slate-800' : 'divide-gray-200'} ${normal}`}>
                   {historialFiltrado.map((row) => {
                     const devolucion = obtenerDevolucion(row);
+                    const evidenciasLote = (row.fotos_lote?.length
+                      ? row.fotos_lote
+                      : row.foto_url
+                        ? [row.foto_url]
+                        : []
+                    ).map((ruta, index) => ({ ruta, nombre: `Lote ${index + 1}` }));
+                    const firmas = [
+                      row.firma_entrega_url && { ruta: row.firma_entrega_url, nombre: 'Firma de quien trae' },
+                      row.firma_recepcion_url && { ruta: row.firma_recepcion_url, nombre: 'Firma de quien recibe' },
+                    ].filter(Boolean);
+                    const fotosObservacion = (row.fotos_extra || []).map((ruta, index) => ({
+                      ruta,
+                      nombre: `Foto de observación ${index + 1}`,
+                    }));
+                    const fotosDevolucionGuardadas = (devolucion?.fotos_devolucion || []).map((ruta, index) => ({
+                      ruta,
+                      nombre: `Foto de devolución ${index + 1}`,
+                    }));
                     const puedeConfirmar = puedeGestionarDevoluciones
                       && !verArchivadasPersonales
                       && !devolucion
@@ -1110,40 +1187,46 @@ export default function RecepcionPollo() {
                       </td>
                       <td className="p-3 md:p-3.5">
                         <div className="flex flex-wrap gap-1.5">
-                          {(row.fotos_lote?.length ? row.fotos_lote : row.foto_url ? [row.foto_url] : []).map((ruta, index) => (
+                          {evidenciasLote.length > 0 && (
                             <button
-                              key={ruta}
-                              onClick={() => verEvidencia(`Foto del lote ${index + 1}`, ruta)}
-                              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold border ${input}`}
+                              type="button"
+                              onClick={() => abrirGaleriaEvidencia('Lotes', evidenciasLote)}
+                              aria-label={`Abrir carpeta Lotes, ${evidenciasLote.length} fotos`}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold ${input}`}
                             >
-                              <Eye size={11} /> Lote {index + 1}
-                            </button>
-                          ))}
-                          {row.firma_entrega_url && (
-                            <button
-                              onClick={() => verEvidencia('Firma de quien trae', row.firma_entrega_url)}
-                              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold border ${input}`}
-                            >
-                              <Eye size={11} /> Firma entrega
+                              <FolderOpen size={11} /> Lotes <span>({evidenciasLote.length})</span>
                             </button>
                           )}
-                          {row.firma_recepcion_url && (
+                          {firmas.length > 0 && (
                             <button
-                              onClick={() => verEvidencia('Firma de quien recibe', row.firma_recepcion_url)}
-                              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold border ${input}`}
+                              type="button"
+                              onClick={() => abrirGaleriaEvidencia('Firmas', firmas)}
+                              aria-label={`Abrir carpeta Firmas, ${firmas.length} archivos`}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold ${input}`}
                             >
-                              <Eye size={11} /> Firma recibe
+                              <FolderOpen size={11} /> Firmas <span>({firmas.length})</span>
                             </button>
                           )}
-                          {row.fotos_extra?.map((ruta, index) => (
+                          {fotosObservacion.length > 0 && (
                             <button
-                              key={ruta}
-                              onClick={() => verEvidencia(`Foto de observación ${index + 1}`, ruta)}
-                              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold border ${input}`}
+                              type="button"
+                              onClick={() => abrirGaleriaEvidencia('Observaciones', fotosObservacion)}
+                              aria-label={`Abrir carpeta Observaciones, ${fotosObservacion.length} fotos`}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold ${input}`}
                             >
-                              <Eye size={11} /> Obs. {index + 1}
+                              <FolderOpen size={11} /> Observaciones <span>({fotosObservacion.length})</span>
                             </button>
-                          ))}
+                          )}
+                          {fotosDevolucionGuardadas.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => abrirGaleriaEvidencia('Devoluciones', fotosDevolucionGuardadas)}
+                              aria-label={`Abrir carpeta Devoluciones, ${fotosDevolucionGuardadas.length} fotos`}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold ${input}`}
+                            >
+                              <FolderOpen size={11} /> Devoluciones <span>({fotosDevolucionGuardadas.length})</span>
+                            </button>
+                          )}
                         </div>
                         {row.entregado_por_nombre && (
                           <p className={`text-[10px] mt-1 ${muted}`}>
@@ -1232,7 +1315,7 @@ export default function RecepcionPollo() {
           className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4"
           onClick={(event) => {
             if (event.target === event.currentTarget && procesandoDevolucionId !== devolucionSeleccionada.id) {
-              setDevolucionSeleccionada(null);
+              cerrarModalDevolucion();
             }
           }}
         >
@@ -1252,7 +1335,7 @@ export default function RecepcionPollo() {
               </div>
               <button
                 type="button"
-                onClick={() => setDevolucionSeleccionada(null)}
+                onClick={cerrarModalDevolucion}
                 disabled={procesandoDevolucionId === devolucionSeleccionada.id}
                 aria-label="Cerrar modal de devolución"
                 className={`rounded-lg border p-2 disabled:opacity-40 ${input}`}
@@ -1304,6 +1387,15 @@ export default function RecepcionPollo() {
                 </label>
               </div>
 
+              <FotosObservaciones
+                fotos={fotosDevolucion}
+                onCambio={setFotosDevolucion}
+                etiqueta="Fotos de devolución"
+                maximo={4}
+                theme={{ borde: input, texto: label, tenue: muted, hoja: card }}
+                onError={(texto) => setMensaje({ tipo: 'error', texto })}
+              />
+
               <div className={`grid grid-cols-1 gap-3 rounded-xl border p-4 sm:grid-cols-2 ${divider}`}>
                 <p className={`text-xs ${muted}`}>
                   Fórmula del Peso Neto Final
@@ -1342,7 +1434,7 @@ export default function RecepcionPollo() {
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setDevolucionSeleccionada(null)}
+                  onClick={cerrarModalDevolucion}
                   disabled={procesandoDevolucionId === devolucionSeleccionada.id}
                   className={`rounded-xl border px-4 py-2.5 text-sm font-semibold disabled:opacity-40 ${input}`}
                 >
@@ -1363,18 +1455,65 @@ export default function RecepcionPollo() {
 
       {viendo && (
         <div
-          className="fixed inset-0 z-[60] flex flex-col items-center justify-center p-4 bg-black/90"
-          onClick={() => setViendo(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Galería de ${viendo.tipo}`}
+          className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-4 bg-black/90 p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) cerrarGaleriaEvidencia();
+          }}
         >
-          <p className="text-white text-sm font-bold mb-3">{viendo.tipo}</p>
-          <img
-            src={viendo.url}
-            alt={viendo.tipo}
-            className="max-w-full max-h-[80vh] rounded-xl object-contain shadow-2xl bg-white"
-          />
-          <button className="mt-5 px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-sm font-bold">
-            Cerrar
-          </button>
+          <div className="flex w-full max-w-5xl items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-white">{viendo.tipo}</p>
+              <p className="mt-1 text-xs text-slate-300">
+                {viendo.fotos[viendo.indice].nombre} · {viendo.indice + 1} de {viendo.fotos.length}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={cerrarGaleriaEvidencia}
+              aria-label="Cerrar galería"
+              className="rounded-lg bg-white/10 p-2 text-white transition hover:bg-white/20"
+            >
+              <X size={18} />
+            </button>
+          </div>
+          <div className="flex min-h-0 w-full max-w-5xl flex-1 items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => abrirGaleriaEvidencia(viendo.tipo, viendo.fotos, viendo.indice - 1)}
+              disabled={viendo.indice === 0 || viendo.cargando}
+              aria-label="Foto anterior"
+              className="rounded-full bg-white/10 p-3 text-white transition hover:bg-white/20 disabled:opacity-30"
+            >
+              <ChevronLeft size={22} />
+            </button>
+            {viendo.cargando ? (
+              <p className="text-sm font-semibold text-white">Cargando foto...</p>
+            ) : (
+              <img
+                src={viendo.url}
+                alt={viendo.fotos[viendo.indice].nombre}
+                onTouchStart={iniciarDeslizamientoGaleria}
+                onTouchEnd={terminarDeslizamientoGaleria}
+                onTouchCancel={() => { deslizamientoGaleriaRef.current = null; }}
+                className="max-h-[78vh] max-w-[calc(100%-5rem)] touch-pan-y rounded-xl bg-white object-contain shadow-2xl"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => abrirGaleriaEvidencia(viendo.tipo, viendo.fotos, viendo.indice + 1)}
+              disabled={viendo.indice === viendo.fotos.length - 1 || viendo.cargando}
+              aria-label="Foto siguiente"
+              className="rounded-full bg-white/10 p-3 text-white transition hover:bg-white/20 disabled:opacity-30"
+            >
+              <ChevronRight size={22} />
+            </button>
+          </div>
+          {viendo.fotos.length > 1 && (
+            <p className="text-center text-xs text-slate-400 sm:hidden">Desliza para cambiar de foto</p>
+          )}
         </div>
       )}
     </div>
