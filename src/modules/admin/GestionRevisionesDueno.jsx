@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { supabase } from '../../config/supabaseClient';
@@ -177,6 +177,44 @@ export default function GestionRevisionesDueno() {
     )
   );
 
+  const duenosConSucursales = useMemo(() => {
+    const sucursalesPorId = new Map(
+      sucursales.map((sucursal) => [String(sucursal.id), sucursal]),
+    );
+    const sucursalesPorDueno = new Map();
+
+    for (const asignacion of asignaciones) {
+      const sucursal = sucursalesPorId.get(String(asignacion.sucursal_id));
+      if (!sucursal) continue;
+
+      const duenoId = String(asignacion.dueno_id);
+      const sucursalesDelDuenoActual = sucursalesPorDueno.get(duenoId) || [];
+      sucursalesDelDuenoActual.push(sucursal);
+      sucursalesPorDueno.set(duenoId, sucursalesDelDuenoActual);
+    }
+
+    return duenos.map((dueno) => ({
+      ...dueno,
+      sucursales: sucursalesPorDueno.get(String(dueno.id)) || [],
+    }));
+  }, [asignaciones, duenos, sucursales]);
+
+  const cambiarDuenoFormulario = (duenoId) => {
+    const sucursalesAsignadas = sucursales.filter((sucursal) =>
+      asignaciones.some((asignacion) =>
+        String(asignacion.sucursal_id) === String(sucursal.id)
+        && String(asignacion.dueno_id) === String(duenoId)
+      )
+    );
+    setForm((actual) => ({
+      ...actual,
+      dueno_id: duenoId,
+      sucursal_id: sucursalesAsignadas.length === 1
+        ? String(sucursalesAsignadas[0].id)
+        : '',
+    }));
+  };
+
   useEffect(() => {
     const temporizador = window.setTimeout(() => {
       setBusquedaAplicada(busqueda);
@@ -297,7 +335,7 @@ export default function GestionRevisionesDueno() {
               descripcion="Solo incluye multas enviadas al dueño. Se pagan por separado de los recargos de pedidos."
               cargarMultas={multasRepository.listarRevisionesPendientes}
               registrarPago={multasRepository.registrarPagoRevisiones}
-              duenos={duenos}
+              duenos={duenosConSucursales}
               cargandoDuenos={cargando}
               errorDuenos={duenos.length === 0 && !cargando ? 'No se encontraron dueños para filtrar.' : ''}
               className="mt-0"
@@ -357,7 +395,7 @@ export default function GestionRevisionesDueno() {
                   <select
                     required
                     value={form.dueno_id}
-                    onChange={(e) => setForm({ ...form, dueno_id: e.target.value, sucursal_id: '' })}
+                    onChange={(e) => cambiarDuenoFormulario(e.target.value)}
                     className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm normal-case ${input}`}
                   >
                     <option value="">Selecciona un dueño</option>
@@ -463,11 +501,24 @@ export default function GestionRevisionesDueno() {
                     onChange={(e) => setForm({ ...form, sucursal_id: e.target.value })}
                     className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm normal-case ${input}`}
                   >
-                    <option value="">Todas / General</option>
+                    <option value="">
+                      {!form.dueno_id
+                        ? 'Selecciona un dueño primero'
+                        : sucursalesDelDueno.length > 1
+                          ? 'Todas / General'
+                          : sucursalesDelDueno.length === 0
+                            ? 'Sin sucursales asignadas'
+                            : 'Selecciona una opción'}
+                    </option>
                     {sucursalesDelDueno.map((s) => (
                       <option key={s.id} value={s.id}>{s.nombre}{s.sector ? ` · ${s.sector}` : ''}</option>
                     ))}
                   </select>
+                  {form.dueno_id && sucursalesDelDueno.length === 0 && (
+                    <span className={`mt-1 block normal-case ${muted}`}>
+                      Verifica las sucursales asignadas a este dueño en Gestión de Dueños.
+                    </span>
+                  )}
                 </label>
                 <label className={`block text-xs font-semibold uppercase tracking-wider ${muted}`}>
                   URL del documento (opcional)
