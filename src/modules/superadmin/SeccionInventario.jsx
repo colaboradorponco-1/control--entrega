@@ -1,25 +1,18 @@
-import { Download, FileText, MoreHorizontal, Pencil, Plus, RotateCcw } from 'lucide-react';
-import { aISO, DIAS_LARGOS, formatoNumero, sumarDias, valoresCompraEfectivos } from './planillaUtils';
+import { Download, FileText } from 'lucide-react';
+import { aISO, DIAS_LARGOS, formatoNumero } from './planillaUtils';
 
-const COMPRAS_VACIAS = [];
+const RECEPCIONES_VACIAS = [];
 
 export default function SeccionInventario({
-  proveedores,
   dias,
   diaIdx,
   setDiaIdx,
-  inventario,
   inventarioPlanta,
-  compras = COMPRAS_VACIAS,
+  recepciones = RECEPCIONES_VACIAS,
   ajustesInventario,
-  filtroProveedor,
-  onFiltroProveedor,
-  onTraerAyer,
   oscuro,
   onExportarExcel,
   onExportarPDF,
-  onIniciar,
-  onEditar,
   onAbrirAjuste,
 }) {
   const borde = oscuro ? 'border-slate-800' : 'border-gray-200';
@@ -28,11 +21,15 @@ export default function SeccionInventario({
   const muted = oscuro ? 'text-slate-400' : 'text-gray-500';
   const dia = dias[diaIdx];
   const iso = aISO(dia);
-  const isoAyer = aISO(sumarDias(dia, -1));
   const stockPlanta = inventarioPlanta.find((fila) => fila.fecha === iso);
-  const unidadesRecibidas = compras
-    .filter((compra) => compra.fecha === iso)
-    .reduce((total, compra) => total + valoresCompraEfectivos(compra).unidades, 0);
+  const unidadesRecibidas = recepciones
+    .filter((recepcion) => recepcion.fecha === iso)
+    .reduce((total, recepcion) => {
+      const devolucion = Array.isArray(recepcion.devolucion)
+        ? recepcion.devolucion[0]
+        : recepcion.devolucion;
+      return total + Number(devolucion?.unidades_finales ?? recepcion.unidades ?? 0);
+    }, 0);
   const ajustesDelDia = ajustesInventario.filter((ajuste) => ajuste.fecha === iso);
   const ajusteKilosRegistrado = ajustesDelDia.reduce(
     (total, ajuste) => total + Number(ajuste.ajuste_kilos || 0),
@@ -47,25 +44,6 @@ export default function SeccionInventario({
     || Math.abs(ajusteKilosRegistrado - Number(stockPlanta.kilos_ajustados || 0)) > 0.01
     || ajusteUnidadesRegistrado !== Number(stockPlanta.unidades_ajustadas || 0)
   );
-  const proveedoresGuardados = proveedores.filter((proveedor) => inventario.has(`${iso}|${proveedor.id}`));
-  const proveedoresVisibles = filtroProveedor === 'todos'
-    ? proveedoresGuardados
-    : proveedoresGuardados.filter((proveedor) => String(proveedor.id) === filtroProveedor);
-
-  const registro = (proveedorId) => inventario.get(`${iso}|${proveedorId}`) || {};
-  const totales = proveedoresVisibles.reduce((suma, proveedor) => {
-    const fila = registro(proveedor.id);
-    const ayer = Number(fila.kilos_ayer || 0);
-    const entrante = Number(fila.kilos_entrante || 0);
-    const saliente = Number(fila.kilos_saliente || 0);
-    return {
-      ayer: suma.ayer + ayer,
-      entrante: suma.entrante + entrante,
-      saliente: suma.saliente + saliente,
-      hoy: suma.hoy + ayer + entrante - saliente,
-    };
-  }, { ayer: 0, entrante: 0, saliente: 0, hoy: 0 });
-
   return (
     <section className={`rounded-2xl border ${borde}`}>
       <header className={`flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 ${borde}`}>
@@ -92,58 +70,21 @@ export default function SeccionInventario({
       </header>
 
       <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-xs ${borde}`}>
+        <span className={muted}>Día: {DIAS_LARGOS[diaIdx]} {iso}</span>
         <div className="flex flex-wrap items-center gap-2">
-          <span className={muted}>Día: {DIAS_LARGOS[diaIdx]} {iso}</span>
-          <details className={`relative rounded-lg border ${borde}`}>
-            <summary className={`flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-1.5 font-semibold ${muted}`}>
-              <MoreHorizontal size={15} /> Más opciones
-            </summary>
-            <div className={`absolute left-0 top-full z-20 mt-1 flex min-w-52 flex-col rounded-lg border p-1 shadow-lg ${oscuro ? 'border-slate-700 bg-slate-900' : 'border-gray-200 bg-white'}`}>
-              <button
-                type="button"
-                onClick={() => onTraerAyer({ fechaActual: iso, fechaAyer: isoAyer })}
-                className={`flex items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-semibold ${texto} hover:bg-cyan-500/10`}
-              >
-                <RotateCcw size={14} /> Usar saldo manual de ayer
-              </button>
-              <div className={`my-1 border-t ${borde}`} />
-              <button
-                type="button"
-                onClick={onExportarExcel}
-                className={`flex items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-semibold ${texto} hover:bg-cyan-500/10`}
-              >
-                <Download size={14} /> Descargar Excel
-              </button>
-              <button
-                type="button"
-                onClick={onExportarPDF}
-                className={`flex items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-semibold ${texto} hover:bg-cyan-500/10`}
-              >
-                <FileText size={14} /> Descargar PDF
-              </button>
-            </div>
-          </details>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <label className={`flex items-center gap-2 font-semibold ${muted}`}>
-            Proveedor
-            <select
-              value={filtroProveedor}
-              onChange={(evento) => onFiltroProveedor(evento.target.value)}
-              className={`rounded-lg border px-2.5 py-2 text-xs ${oscuro ? 'border-slate-700 bg-slate-950 text-white' : 'border-gray-300 bg-white text-gray-900'}`}
-            >
-              <option value="todos">Todos con datos</option>
-              {proveedores.map((proveedor) => (
-                <option key={proveedor.id} value={proveedor.id}>{proveedor.nombre}</option>
-              ))}
-            </select>
-          </label>
           <button
             type="button"
-            onClick={onIniciar}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-amber-950 transition hover:bg-amber-300"
+            onClick={onExportarExcel}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition ${borde} ${texto} hover:bg-cyan-500/10`}
           >
-            <Plus size={15} /> Agregar movimiento por proveedor
+            <Download size={14} /> Excel
+          </button>
+          <button
+            type="button"
+            onClick={onExportarPDF}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition ${borde} ${texto} hover:bg-cyan-500/10`}
+          >
+            <FileText size={14} /> PDF
           </button>
         </div>
       </div>
@@ -151,7 +92,7 @@ export default function SeccionInventario({
       <div className={`border-b p-4 ${borde}`}>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className={`text-sm font-bold ${texto}`}>Saldo automático de planta</h3>
+            <h3 className={`text-sm font-bold ${texto}`}>Stock único de planta</h3>
             <p className={`mt-0.5 text-xs ${muted}`}>Las recepciones confirmadas descuentan devoluciones y suman el peso neto y las unidades finales.</p>
           </div>
           <button
@@ -213,67 +154,6 @@ export default function SeccionInventario({
         )}
       </div>
 
-      {proveedoresVisibles.length === 0 ? (
-        <div className="px-4 py-5">
-          <h3 className={`text-sm font-bold ${texto}`}>Detalle manual por proveedor</h3>
-          <p className={`mt-1 text-sm ${muted}`}>
-            {proveedoresGuardados.length ? 'El proveedor seleccionado no tiene inventario manual guardado para este día.' : 'No hay detalle manual por proveedor para este día.'}
-          </p>
-        </div>
-      ) : (
-        <div className="overflow-x-auto">
-          <h3 className={`px-4 pt-4 text-sm font-bold ${texto}`}>Detalle manual por proveedor</h3>
-          <table className="w-full min-w-[700px] text-sm">
-            <thead className={cabecera}>
-              <tr>
-                <th className="px-3 py-2 text-left font-semibold">Proveedor</th>
-                <th className="px-3 py-2 text-center font-semibold">S. AYER MANUAL</th>
-                <th className="px-3 py-2 text-center font-semibold">ENTRANTE MANUAL</th>
-                <th className="px-3 py-2 text-center font-semibold">SALIENTE MANUAL</th>
-                <th className="px-3 py-2 text-center font-semibold">S. HOY MANUAL</th>
-                <th className="px-3 py-2 text-right font-semibold">Acción</th>
-              </tr>
-            </thead>
-            <tbody className={texto}>
-              {proveedoresVisibles.map((proveedor) => {
-                const fila = registro(proveedor.id);
-                const ayer = Number(fila.kilos_ayer || 0);
-                const entrante = Number(fila.kilos_entrante || 0);
-                const saliente = Number(fila.kilos_saliente || 0);
-                const hoy = ayer + entrante - saliente;
-                return (
-                  <tr key={proveedor.id} className={`border-t ${borde}`}>
-                    <td className="px-3 py-2 font-semibold">{proveedor.nombre}</td>
-                    <td className="px-3 py-2 text-center tabular-nums">{formatoNumero(ayer)}</td>
-                    <td className="px-3 py-2 text-center tabular-nums">{formatoNumero(entrante)}</td>
-                    <td className="px-3 py-2 text-center tabular-nums">{formatoNumero(saliente)}</td>
-                    <td className={`px-3 py-2 text-center font-bold tabular-nums ${hoy < 0 ? 'text-red-500' : ''}`}>{formatoNumero(hoy)}</td>
-                    <td className="px-3 py-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onEditar(proveedor, iso)}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${borde} ${muted} hover:text-amber-500`}
-                      >
-                        <Pencil size={13} /> Editar semana
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tfoot className={`${cabecera} border-t ${borde} font-black`}>
-              <tr>
-                <td className="px-3 py-2">TOTAL</td>
-                <td className="px-3 py-2 text-center tabular-nums">{formatoNumero(totales.ayer)}</td>
-                <td className="px-3 py-2 text-center tabular-nums">{formatoNumero(totales.entrante)}</td>
-                <td className="px-3 py-2 text-center tabular-nums">{formatoNumero(totales.saliente)}</td>
-                <td className="px-3 py-2 text-center tabular-nums">{formatoNumero(totales.hoy)}</td>
-                <td></td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      )}
     </section>
   );
 }

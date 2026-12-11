@@ -68,10 +68,53 @@ export const evidenciasRepository = {
   },
 
   async subirFotosLote(fotos, referencia) {
-    if (fotos.length > 7) throw new Error('Solo se permiten 7 fotos del lote');
+    if (fotos.length > 24) throw new Error('Solo se permiten 24 fotos del lote');
     return Promise.all(fotos.map((foto, index) => (
       this.subir(foto, `foto-lote-${index + 1}`, referencia)
     )));
+  },
+
+  async eliminarVarias(rutas) {
+    if (!Array.isArray(rutas)) throw new TypeError('Las rutas de evidencia no son válidas');
+    const validas = rutas.filter((ruta) => typeof ruta === 'string' && ruta.length > 0);
+    if (validas.length === 0) return;
+
+    const { error } = await supabase.storage.from(BUCKET).remove(validas);
+    if (error) throw error;
+  },
+
+  async subirFotosDevolucion(fotos, recepcionId) {
+    if (!Array.isArray(fotos) || fotos.length > 4) {
+      throw new Error('Solo se permiten 4 fotos de devolución');
+    }
+    const referencia = `devolucion-${recepcionId}-${Date.now()}`;
+    const resultados = await Promise.allSettled(fotos.map((foto, index) => (
+      this.subir(foto, `foto-${index + 1}`, referencia)
+    )));
+    const rutas = resultados
+      .filter((resultado) => resultado.status === 'fulfilled')
+      .map((resultado) => resultado.value);
+    const fallo = resultados.find((resultado) => resultado.status === 'rejected');
+
+    if (fallo) {
+      try {
+        await this.eliminarVarias(rutas);
+      } catch (errorLimpieza) {
+        const detalle = errorLimpieza instanceof Error
+          ? errorLimpieza.message
+          : String(errorLimpieza);
+        const detalleSubida = fallo.reason instanceof Error
+          ? fallo.reason.message
+          : String(fallo.reason);
+        throw new Error(
+          `No se pudieron subir todas las fotos de devolución (${detalleSubida}) ni limpiar las que sí se subieron: ${detalle}`,
+          { cause: errorLimpieza }
+        );
+      }
+      throw fallo.reason;
+    }
+
+    return rutas;
   },
 
   /** los archivos son privados: la base devuelve un enlace que expira */

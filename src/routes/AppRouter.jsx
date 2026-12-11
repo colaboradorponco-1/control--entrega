@@ -26,6 +26,7 @@ const PanelPrincipal = lazy(() => import('../modules/panel/PanelPrincipal'));
 const RegistroActividad = lazy(() => import('../modules/admin/RegistroActividad'));
 const PlanillaSemanal = lazy(() => import('../modules/superadmin/PlanillaSemanal'));
 const CapturaPlanilla = lazy(() => import('../modules/superadmin/CapturaPlanilla'));
+const ConfiguracionMultasPedidos = lazy(() => import('../modules/superadmin/ConfiguracionMultasPedidos'));
 const GestionRevisionesDueno = lazy(() => import('../modules/admin/GestionRevisionesDueno'));
 const BandejaRevisionesAyudante = lazy(() => import('../modules/admin/BandejaRevisionesAyudante'));
 const ReporteRosticero = lazy(() => import('../modules/rosticero/ReporteRosticero'));
@@ -122,9 +123,8 @@ export default function AppRouter() {
         <Route
           path="/admin/pedidos"
           element={
-            // El superadministrador entra en modo lectura: ve el
-            // pedido (por ejemplo desde un aviso) pero NO lo aprueba
-            // (ese boton solo le sale al rol administrador).
+
+
             <ProtectedRoute rolesPermitidos={['administrador', 'superadministrador', 'superadmin']}>
               <PedidosAdmin />
             </ProtectedRoute>
@@ -148,10 +148,7 @@ export default function AppRouter() {
           }
         />
 
-        {/* Las bandejas viejas por rol ya no son paginas: ahora hay
-            UNA sola bandeja (/notificaciones). Estas rutas redirigen
-            alla para que los enlaces viejos (favoritos, chats, etc.)
-            no se rompan. */}
+
         <Route path="/avisos" element={<Navigate to="/notificaciones" replace />} />
         <Route path="/despacho/avisos" element={<Navigate to="/notificaciones" replace />} />
         <Route path="/sucursal/avisos" element={<Navigate to="/notificaciones" replace />} />
@@ -260,6 +257,14 @@ export default function AppRouter() {
           element={
             <ProtectedRoute rolesPermitidos={['superadministrador']}>
               <CapturaPlanilla />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/superadmin/configuracion-multas"
+          element={
+            <ProtectedRoute rolesPermitidos={['superadministrador', 'superadmin']}>
+              <ConfiguracionMultasPedidos />
             </ProtectedRoute>
           }
         />

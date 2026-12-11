@@ -22,30 +22,19 @@ const rutasDeImagen = (aviso) => [
 
 const MAX_ENLACES_POR_LOTE = 8;
 
-/**
- * Avisos del administrador.
- *
- * Los carga y escucha los que llegan en vivo por realtime. Las vistas
- * pueden aplazar los enlaces temporales de evidencias hasta necesitarlos.
- * Lo usan la campana del panel y la bandeja completa.
- */
+
 export function useAvisos({ cargarEvidencias = true } = {}) {
   const { usuario } = useAuth();
   const [avisos, setAvisos] = useState([]);
   const [urls, setUrls] = useState({});
   const [miniaturas, setMiniaturas] = useState({});
-  // Evidencias que no se pudieron abrir (permisos del bucket o
-  // archivo que ya no existe). Se guardan para poder avisarle a la
-  // persona en vez de dejar un spinner girando para siempre.
+
   const [erroresUrl, setErroresUrl] = useState({});
   const [erroresMiniatura, setErroresMiniatura] = useState({});
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const rutasFirmadasProcesadas = useRef('');
 
-  // Un canal por instancia: la campana y la bandeja pueden estar
-  // montadas a la vez y no se pisan entre si. El id de React trae
-  // dos puntos, que no van bien en el nombre del canal.
   const idInstancia = useId().replace(/[^a-zA-Z0-9]/g, '');
 
   const cargar = useCallback(async ({ silencioso = false } = {}) => {
@@ -72,7 +61,7 @@ export function useAvisos({ cargarEvidencias = true } = {}) {
     return () => clearInterval(intervalo);
   }, [cargar]);
 
-  // El aviso llega solo, sin recargar la pagina.
+
   useEffect(() => {
     if (!usuario?.id) return undefined;
 

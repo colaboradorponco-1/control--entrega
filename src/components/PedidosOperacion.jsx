@@ -4,17 +4,23 @@ import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { pedidosRepository } from '../repositories/pedidosRepository';
 import { authRepository } from '../repositories/AuthRepository';
-import { proveedoresRepository } from '../repositories/proveedoresRepository';
+import { TIPOS_ARCHIVO_PERSONAL } from '../repositories/archivoPersonalRepository';
+import { evidenciasRepository } from '../repositories/evidenciasRepository';
 import { supabase } from '../config/supabaseClient';
 import { obtenerEstimacionPedido } from '../utils/estimacionPedido';
+import { useArchivoPersonal } from '../hooks/useArchivoPersonal';
 import FirmaCanvas from './FirmaCanvas';
 import FotosObservaciones from './FotosObservaciones';
+import FormularioRecepcion from './FormularioRecepcion';
 import MapaUbicacion from './MapaUbicacion';
 import {
-  LogOut, Sun, Moon, ArrowLeft, CheckCircle, AlertCircle,
+  LogOut, Sun, Moon, ArrowLeft, CheckCircle, AlertCircle, Clock3,
   PackageCheck, Loader2, Store, CalendarDays, ShoppingCart, X, Truck,
-  FileCheck2, Boxes, RefreshCw
+  FileCheck2, Boxes, RefreshCw, Archive, ArchiveRestore, ChevronDown, ChevronUp
 } from 'lucide-react';
+
+const ESTADOS_ARCHIVABLES = ['ENTREGADO', 'CANCELADO'];
+const LIMITE_PEDIDOS_POR_ESTADO = 3;
 
 const ESTADOS = {
   PENDIENTE: 'Pendiente',
@@ -40,11 +46,40 @@ const BADGE = {
   RECHAZADO: 'bg-rose-500/10 text-rose-500 border-rose-500/20',
 };
 
+const formatearFechaPedido = (fecha) => {
+  const [anio, mes, dia] = fecha.split('-').map(Number);
+  return new Intl.DateTimeFormat('es-BO', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(anio, mes - 1, dia));
+};
+
+const obtenerPedidosEnPreparacion = (resumen) => (
+  resumen?.sucursales?.flatMap((sucursal) => (
+    sucursal.pedidos
+      .filter((pedido) => pedido.estado === 'EN_PREPARACION')
+      .map((pedido) => ({ ...pedido, nombreSucursal: sucursal.nombre }))
+  )) || []
+);
+
 // Pantalla compartida por planta y despachador
 // config.acciones: lista de { estado, texto, siguiente, color, icono }
-export default function PedidosProduccion({ titulo, subtitulo, color, acciones }) {
+export default function PedidosProduccion({
+  titulo,
+  subtitulo,
+  color,
+  acciones,
+  mostrarResumenPedidosPorCompletar = false,
+  filtroSucursal = null,
+  onLimpiarFiltroSucursal,
+  panelLateral = null,
+  onResumenPedidosSucursalChange,
+}) {
   const { darkMode, toggleTheme } = useTheme();
   const { perfil } = useAuth();
+  const puedeArchivar = ['operador_planta', 'despachador'].includes(perfil?.roles?.nombre);
+  const archivoPersonal = useArchivoPersonal(TIPOS_ARCHIVO_PERSONAL.PEDIDOS, puedeArchivar);
   const navigate = useNavigate();
   // Cuando se llega desde un aviso, la URL trae ?pedido=N: esa
   // pantalla tiene que abrir ese pedido exacto, no la lista entera.
@@ -54,46 +89,181 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
 
   const [pedidos, setPedidos] = useState([]);
   const [cargando, setCargando] = useState(true);
+  const [resumenPorCompletar, setResumenPorCompletar] = useState([]);
+  const [resumenSeleccionadoFecha, setResumenSeleccionadoFecha] = useState(null);
+  const [cargandoResumen, setCargandoResumen] = useState(true);
+  const [errorResumen, setErrorResumen] = useState('');
   const [mensaje, setMensaje] = useState(null);
   const [procesando, setProcesando] = useState(null);
-  const [pedidoEstimacion, setPedidoEstimacion] = useState(null);
-  const [tiempoPreparacionMinutos, setTiempoPreparacionMinutos] = useState('');
+  const [fechaEstimacionSeleccionada, setFechaEstimacionSeleccionada] = useState(null);
+  const [mostrarModalEstimacionFecha, setMostrarModalEstimacionFecha] = useState(false);
+  const [tiempoPreparacionHoras, setTiempoPreparacionHoras] = useState('0');
+  const [tiempoPreparacionMinutos, setTiempoPreparacionMinutos] = useState('30');
+  const [errorEstimacionFecha, setErrorEstimacionFecha] = useState('');
+  const [procesandoEstimacionFecha, setProcesandoEstimacionFecha] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());
   const [pesando, setPesando] = useState(null);
   const [carga, setCarga] = useState({
-    unidades: '', kilos: '',
-    transportista: '', entregado_por: '', observaciones: '', tiempo_estimado_minutos: '15',
+    unidades: '',
+    transportista: '', entregado_por: '', observaciones: '',
   });
-  const [proveedoresActivos, setProveedoresActivos] = useState([]);
-  const [distribucion, setDistribucion] = useState([]);
+  const [tiempoLlegadaHoras, setTiempoLlegadaHoras] = useState('0');
+  const [tiempoLlegadaMinutos, setTiempoLlegadaMinutos] = useState('15');
   const [fotosCarga, setFotosCarga] = useState([]);
   const [firmaCarga, setFirmaCarga] = useState(null);
+  const [recibiendo, setRecibiendo] = useState(null);
+  const [formRecepcion, setFormRecepcion] = useState({
+    unidades_recibidas: '',
+    recibido_por: '',
+    observaciones: '',
+  });
+  const [fotoRecepcion, setFotoRecepcion] = useState(null);
+  const [firmaRecepcion, setFirmaRecepcion] = useState(null);
+  const [fotosExtraRecepcion, setFotosExtraRecepcion] = useState([]);
+  const [enviandoRecepcion, setEnviandoRecepcion] = useState(false);
   const [ubicacion, setUbicacion] = useState(null);
   const [estadoGps, setEstadoGps] = useState('');
   const [disponibilidad, setDisponibilidad] = useState(null);
   const [errorDisponibilidad, setErrorDisponibilidad] = useState('');
-  const [inventarioAvicola, setInventarioAvicola] = useState([]);
-  const [errorInventarioAvicola, setErrorInventarioAvicola] = useState('');
-  const [controlInventarioAvicolaIniciado, setControlInventarioAvicolaIniciado] = useState(false);
-  const [proveedoresInventario, setProveedoresInventario] = useState([]);
   const [mostrarInventario, setMostrarInventario] = useState(false);
   const [actualizandoInventario, setActualizandoInventario] = useState(false);
   const ultimaActualizacionGps = useRef(0);
-  const contadorDistribucion = useRef(0);
+  const listaPedidosRef = useRef(null);
+  const pedidoObjetivoDesplazadoRef = useRef(null);
+  const [verArchivadosPersonales, setVerArchivadosPersonales] = useState(false);
+  const [estadosExpandidos, setEstadosExpandidos] = useState({});
+  const [archivandoPedidoId, setArchivandoPedidoId] = useState(null);
+
+  useEffect(() => {
+    if (!recibiendo) return undefined;
+    const overflowAnterior = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const cerrarConEscape = (evento) => {
+      if (evento.key === 'Escape' && !enviandoRecepcion) setRecibiendo(null);
+    };
+    document.addEventListener('keydown', cerrarConEscape);
+    return () => {
+      document.body.style.overflow = overflowAnterior;
+      document.removeEventListener('keydown', cerrarConEscape);
+    };
+  }, [recibiendo, enviandoRecepcion]);
 
   const pedidosEnCaminoKey = useMemo(
     () => pedidos.filter((pedido) => pedido.estado === 'RECOGIDO').map((pedido) => pedido.id).join(','),
     [pedidos]
   );
+  const resumenPedidosPorSucursal = useMemo(() => {
+    const cantidades = new Map();
+    pedidos.forEach((pedido) => {
+      if (!['LISTO', 'RECOGIDO'].includes(pedido.estado) || pedido.sucursal_id == null || !pedido.fecha) return;
+      const sucursalId = String(pedido.sucursal_id);
+      const actual = cantidades.get(sucursalId) || {
+        cantidadPedidos: 0,
+        unidades: 0,
+        cantidadEnCamino: 0,
+        unidadesEnCamino: 0,
+        porFecha: new Map(),
+      };
+      if (pedido.estado === 'RECOGIDO') {
+        cantidades.set(sucursalId, {
+          ...actual,
+          cantidadEnCamino: actual.cantidadEnCamino + 1,
+          unidadesEnCamino: actual.unidadesEnCamino + Number(pedido.unidades || 0),
+        });
+        return;
+      }
+      const resumenFecha = actual.porFecha.get(pedido.fecha) || { cantidadPedidos: 0, unidades: 0 };
+      const porFecha = new Map(actual.porFecha);
+      porFecha.set(pedido.fecha, {
+        cantidadPedidos: resumenFecha.cantidadPedidos + 1,
+        unidades: resumenFecha.unidades + Number(pedido.unidades || 0),
+      });
+      cantidades.set(sucursalId, {
+        cantidadPedidos: actual.cantidadPedidos + 1,
+        unidades: actual.unidades + Number(pedido.unidades || 0),
+        porFecha,
+      });
+    });
+    return cantidades;
+  }, [pedidos]);
 
   const card = darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-gray-200';
   const input = darkMode
     ? 'bg-slate-950/60 border-slate-800 text-white placeholder-slate-500 focus:border-amber-500 focus:ring-amber-500/20'
     : 'bg-gray-50 border-gray-300 text-gray-900 placeholder-gray-400 focus:border-amber-500 focus:ring-amber-500/20';
+  const bordeInput = darkMode
+    ? 'border-slate-700 hover:border-slate-600'
+    : 'border-gray-300 hover:border-gray-400';
   const label = darkMode ? 'text-slate-300' : 'text-gray-600';
   const muted = darkMode ? 'text-slate-400' : 'text-gray-500';
   const strong = darkMode ? 'text-white' : 'text-gray-900';
   const normal = darkMode ? 'text-slate-300' : 'text-gray-700';
+  const compactoPlanta = mostrarResumenPedidosPorCompletar;
+  const pedidosPorId = new Map(pedidos.map((pedido) => [String(pedido.id), pedido]));
+  const fechasDisponiblesEstimacion = resumenPorCompletar
+    .map((resumen) => {
+      const pedidosFecha = obtenerPedidosEnPreparacion(resumen).map((pedido) => ({
+        ...pedido,
+        preparacion_estimada_hasta: pedidosPorId.get(String(pedido.id))?.preparacion_estimada_hasta || null,
+      }));
+      return {
+        resumen,
+        pedidos: pedidosFecha,
+        cantidadConEstimacion: pedidosFecha.filter((pedido) => pedido.preparacion_estimada_hasta).length,
+      };
+    })
+    .filter(({ pedidos: pedidosFecha }) => pedidosFecha.length > 0);
+  const resumenSeleccionado = resumenPorCompletar.find(
+    (resumen) => resumen.fecha === resumenSeleccionadoFecha
+  ) || null;
+  const unidadesRecibidas = Number(formRecepcion.unidades_recibidas) || 0;
+  const hayFaltantesEnRecepcion = Boolean(recibiendo) && unidadesRecibidas < recibiendo.unidades;
+  const excedeEnRecepcion = Boolean(recibiendo) && unidadesRecibidas > recibiendo.unidades;
+  const faltaObservacionFaltante = hayFaltantesEnRecepcion && !formRecepcion.observaciones.trim();
+  const datosEstimacionFechaSeleccionada = fechasDisponiblesEstimacion.find(
+    ({ resumen }) => resumen.fecha === fechaEstimacionSeleccionada?.fecha
+  );
+  const pedidosEstimacionFecha = datosEstimacionFechaSeleccionada?.pedidos || [];
+  const unidadesEstimacionFecha = pedidosEstimacionFecha.reduce(
+    (total, pedido) => total + Number(pedido.unidades || 0),
+    0
+  );
+  const sucursalesEstimacionFecha = [...new Set(
+    pedidosEstimacionFecha.map((pedido) => pedido.nombreSucursal)
+  )];
+  useEffect(() => {
+    if (!resumenSeleccionadoFecha) return undefined;
+    const cerrarConEscape = (evento) => {
+      if (evento.key === 'Escape' && !mostrarModalEstimacionFecha) {
+        setResumenSeleccionadoFecha(null);
+      }
+    };
+    document.addEventListener('keydown', cerrarConEscape);
+    return () => document.removeEventListener('keydown', cerrarConEscape);
+  }, [resumenSeleccionadoFecha, mostrarModalEstimacionFecha]);
+
+  useEffect(() => {
+    if (!mostrarModalEstimacionFecha) return undefined;
+    const cerrarConEscape = (evento) => {
+      if (evento.key === 'Escape' && !procesandoEstimacionFecha) {
+        setMostrarModalEstimacionFecha(false);
+        setFechaEstimacionSeleccionada(null);
+        setErrorEstimacionFecha('');
+      }
+    };
+    document.addEventListener('keydown', cerrarConEscape);
+    return () => document.removeEventListener('keydown', cerrarConEscape);
+  }, [mostrarModalEstimacionFecha, procesandoEstimacionFecha]);
+
+  useEffect(() => {
+    if (filtroSucursal) {
+      listaPedidosRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [filtroSucursal]);
+
+  useEffect(() => {
+    onResumenPedidosSucursalChange?.(resumenPedidosPorSucursal);
+  }, [onResumenPedidosSucursalChange, resumenPedidosPorSucursal]);
 
   const cargar = useCallback(async ({ silencioso = false } = {}) => {
     try {
@@ -106,26 +276,44 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
     }
   }, []);
 
+  const cargarResumenPedidosPorCompletar = useCallback(async ({ silencioso = false } = {}) => {
+    if (!mostrarResumenPedidosPorCompletar) return;
+    if (!silencioso) setCargandoResumen(true);
+    try {
+      setResumenPorCompletar(await pedidosRepository.listarResumenPedidosPorCompletar());
+      setErrorResumen('');
+    } catch (err) {
+      setErrorResumen(err.message || 'No se pudo cargar el resumen de pedidos por completar');
+    } finally {
+      if (!silencioso) setCargandoResumen(false);
+    }
+  }, [mostrarResumenPedidosPorCompletar]);
+
   useEffect(() => {
     cargar();
+    cargarResumenPedidosPorCompletar();
 
     let realtimeConectado = false;
+    const cargarDatos = ({ silencioso = false } = {}) => {
+      cargar({ silencioso });
+      cargarResumenPedidosPorCompletar({ silencioso });
+    };
     const actualizarSiVisible = () => {
-      if (document.visibilityState === 'visible') cargar({ silencioso: true });
+      if (document.visibilityState === 'visible') cargarDatos({ silencioso: true });
     };
     document.addEventListener('visibilitychange', actualizarSiVisible);
 
     const canal = supabase
       .channel('operacion-pedidos-rt')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pedidos' },
-        () => cargar({ silencioso: true }))
+        () => cargarDatos({ silencioso: true }))
       .subscribe((estado) => {
         realtimeConectado = estado === 'SUBSCRIBED';
       });
 
     const intervalo = window.setInterval(() => {
       if (!realtimeConectado && document.visibilityState === 'visible') {
-        cargar({ silencioso: true });
+        cargarDatos({ silencioso: true });
       }
     }, 20000);
 
@@ -134,7 +322,7 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
       document.removeEventListener('visibilitychange', actualizarSiVisible);
       supabase.removeChannel(canal);
     };
-  }, [cargar]);
+  }, [cargar, cargarResumenPedidosPorCompletar]);
 
   useEffect(() => {
     if (!['operador_planta', 'administrador', 'superadmin'].includes(perfil?.roles?.nombre)) return undefined;
@@ -230,88 +418,31 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
     return () => window.clearInterval(intervalo);
   }, []);
 
-  // Aviso abierto desde la bandeja: la URL trae ?pedido=N. Se
-  // resalta ese pedido y se baja hasta el, para que la persona vea
-  // de una vez el pedido del que le hablaron.
-  useEffect(() => {
-    if (!pedidoObjetivo || pedidos.length === 0) return;
-    const existe = pedidos.some((p) => String(p.id) === String(pedidoObjetivo));
-    if (!existe) return;
-    setDestacadoId(Number(pedidoObjetivo));
-    const destino = document.getElementById(`pedido-${pedidoObjetivo}`);
-    if (destino) {
-      destino.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [pedidoObjetivo, pedidos]);
-
-  const unidadesDistribuidas = useMemo(
-    () => distribucion.reduce((total, item) => total + (Number(item.unidades) || 0), 0),
-    [distribucion],
-  );
-  const kilosDistribuidos = useMemo(
-    () => distribucion.reduce((total, item) => total + (Number(item.kilos) || 0), 0),
-    [distribucion],
-  );
-
-  const cambiarTotalCarga = (campo, valor) => {
-    setCarga((actual) => ({ ...actual, [campo]: valor }));
-    setDistribucion((actual) => (
-      actual.length === 1 ? [{ ...actual[0], [campo]: valor }] : actual
-    ));
-  };
-
-  const agregarLineaDistribucion = () => {
-    const id = `linea-${++contadorDistribucion.current}`;
-    setDistribucion((actual) => [...actual, {
-      id,
-      proveedor_id: '',
-      unidades: '',
-      kilos: '',
-    }]);
-  };
-
   const abrirCarga = async (p) => {
-    let inventarioIniciado;
-    try {
-      inventarioIniciado = await pedidosRepository.inventarioAvicolaEstaIniciado();
-    } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo verificar el inventario por avícola.' });
-      return;
-    }
-    if (!inventarioIniciado) {
-      setMensaje({
-        tipo: 'error',
-        texto: 'El control automático por avícola no está activo. Ejecuta la migración INVENTARIO_POR_AVICOLA.sql antes de despachar.',
-      });
-      return;
-    }
-
-    let listaProveedores;
-    try {
-      listaProveedores = await proveedoresRepository.listar({ soloActivos: true });
-    } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.message || 'No se pudieron cargar las avícolas.' });
-      return;
-    }
-    setProveedoresActivos(listaProveedores);
-    setDistribucion([{
-      id: 'principal',
-      proveedor_id: listaProveedores.length === 1 ? String(listaProveedores[0].id) : '',
-      unidades: String(p.unidades),
-      kilos: p.kilos_despachados ? String(p.kilos_despachados) : '',
-    }]);
     setPesando(p);
     setCarga({
       unidades: String(p.unidades),
-      kilos: p.kilos_despachados ? String(p.kilos_despachados) : '',
       transportista: '',
       entregado_por: perfil?.nombre_completo || '',
       observaciones: '',
-      tiempo_estimado_minutos: '15',
     });
+    setTiempoLlegadaHoras('0');
+    setTiempoLlegadaMinutos('15');
     setFotosCarga([]);
     setFirmaCarga(null);
     setUbicacion(null);
+  };
+
+  const abrirRecepcion = (p) => {
+    setRecibiendo(p);
+    setFormRecepcion({
+      unidades_recibidas: String(p.unidades),
+      recibido_por: '',
+      observaciones: '',
+    });
+    setFotoRecepcion(null);
+    setFirmaRecepcion(null);
+    setFotosExtraRecepcion([]);
   };
 
   const cambiarEstado = async (p, siguiente) => {
@@ -319,7 +450,10 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
       setProcesando(p.id);
       await pedidosRepository.actualizarEstado(p.id, siguiente);
       setMensaje({ tipo: 'exito', texto: `Pedido #${p.id} de ${p.sucursales?.nombre} → ${ESTADOS[siguiente]}` });
-      await cargar();
+      await Promise.all([
+        cargar(),
+        cargarResumenPedidosPorCompletar(),
+      ]);
       if (siguiente === 'EN_PREPARACION') {
         try {
           setDisponibilidad(await pedidosRepository.obtenerDisponibilidadPedidosPlanta());
@@ -335,59 +469,76 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
     }
   };
 
-  const guardarTiempoPreparacion = async () => {
+  const abrirEstimacionPreparacionFecha = () => {
+    setErrorEstimacionFecha('');
+    setFechaEstimacionSeleccionada(null);
+    setTiempoPreparacionHoras('0');
+    setTiempoPreparacionMinutos('30');
+    setMostrarModalEstimacionFecha(true);
+  };
+
+  const guardarEstimacionPreparacionFecha = async () => {
+    if (!fechaEstimacionSeleccionada) return;
+    const horas = Number(tiempoPreparacionHoras);
     const minutos = Number(tiempoPreparacionMinutos);
-    if (!Number.isInteger(minutos) || minutos < 1 || minutos > 1440) {
-      setMensaje({ tipo: 'error', texto: 'Ingresa un tiempo de preparación entre 1 y 1440 minutos.' });
+    if (!Number.isInteger(horas) || horas < 0 || horas > 24
+      || !Number.isInteger(minutos) || minutos < 0 || minutos > 59) {
+      setErrorEstimacionFecha('Ingresa horas entre 0 y 24 y minutos entre 0 y 59.');
+      return;
+    }
+    const totalMinutos = horas * 60 + minutos;
+    if (totalMinutos < 1 || totalMinutos > 1440) {
+      setErrorEstimacionFecha('El tiempo total debe ser mayor a 0 y no superar 24 horas.');
       return;
     }
 
     try {
-      setProcesando(pedidoEstimacion.id);
-      await pedidosRepository.actualizarTiempoPreparacion(pedidoEstimacion.id, minutos);
-      setMensaje({ tipo: 'exito', texto: `Tiempo estimado actualizado: ${minutos} min.` });
-      setPedidoEstimacion(null);
-      setTiempoPreparacionMinutos('');
-      await cargar();
+      setProcesandoEstimacionFecha(true);
+      setErrorEstimacionFecha('');
+      const actualizados = await pedidosRepository.actualizarTiempoPreparacionDeFecha(
+        fechaEstimacionSeleccionada.fecha,
+        totalMinutos,
+      );
+      await Promise.all([cargar(), cargarResumenPedidosPorCompletar()]);
+      setFechaEstimacionSeleccionada(null);
+      setMostrarModalEstimacionFecha(false);
+      const duracion = [
+        horas > 0 ? `${horas} h` : '',
+        minutos > 0 ? `${minutos} min` : '',
+      ].filter(Boolean).join(' ');
+      setMensaje({
+        tipo: actualizados > 0 ? 'exito' : 'error',
+        texto: actualizados > 0
+          ? `Tiempo de preparación de ${duracion} aplicado a ${actualizados} ${actualizados === 1 ? 'pedido' : 'pedidos'} del ${formatearFechaPedido(fechaEstimacionSeleccionada.fecha)}.`
+          : `Ya no hay pedidos en preparación para el ${formatearFechaPedido(fechaEstimacionSeleccionada.fecha)}.`,
+      });
     } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo guardar el tiempo de preparación' });
+      setErrorEstimacionFecha(err.message || 'No se pudo guardar el tiempo de preparación para esta fecha.');
     } finally {
-      setProcesando(null);
+      setProcesandoEstimacionFecha(false);
     }
   };
 
   // El despacho es el unico cambio que pide evidencia
   const despachar = async () => {
-    if (!carga.kilos || Number(carga.kilos) <= 0) {
-      setMensaje({ tipo: 'error', texto: 'Ingresa el peso que sale de la planta' });
-      return;
-    }
     if (!carga.unidades || Number(carga.unidades) <= 0) {
       setMensaje({ tipo: 'error', texto: 'Ingresa cuántas unidades van' });
       return;
     }
-    if (!distribucion.length || distribucion.some((item) => (
-      !item.proveedor_id || Number(item.unidades) <= 0 || Number(item.kilos) <= 0
-    ))) {
-      setMensaje({ tipo: 'error', texto: 'Indica la avícola, los pollos y los kilos de cada parte del despacho' });
-      return;
-    }
-    if (new Set(distribucion.map((item) => item.proveedor_id)).size !== distribucion.length) {
-      setMensaje({ tipo: 'error', texto: 'No repitas una avícola; combina sus cantidades en una sola fila' });
-      return;
-    }
-    if (unidadesDistribuidas !== Number(carga.unidades)
-      || Math.abs(kilosDistribuidos - Number(carga.kilos)) > 0.01) {
-      setMensaje({ tipo: 'error', texto: 'La distribución por avícola debe sumar exactamente los pollos y kilos del despacho' });
-      return;
-    }
     if (!carga.transportista.trim()) {
-      setMensaje({ tipo: 'error', texto: 'Escribe con quién va el pollo' });
+      setMensaje({ tipo: 'error', texto: 'Escribe el nombre de quien lleva el pedido' });
       return;
     }
-    const tiempoEstimado = Number(carga.tiempo_estimado_minutos);
+    const horas = Number(tiempoLlegadaHoras);
+    const minutos = Number(tiempoLlegadaMinutos);
+    if (!Number.isInteger(horas) || horas < 0 || horas > 24
+      || !Number.isInteger(minutos) || minutos < 0 || minutos > 59) {
+      setMensaje({ tipo: 'error', texto: 'Ingresa horas de 0 a 24 y minutos de 0 a 59.' });
+      return;
+    }
+    const tiempoEstimado = horas * 60 + minutos;
     if (!Number.isInteger(tiempoEstimado) || tiempoEstimado < 1 || tiempoEstimado > 1440) {
-      setMensaje({ tipo: 'error', texto: 'Ingresa un tiempo estimado entre 1 y 1440 minutos.' });
+      setMensaje({ tipo: 'error', texto: 'El tiempo estimado debe ser de 1 minuto a 24 horas.' });
       return;
     }
     if (fotosCarga.length === 0) {
@@ -395,7 +546,7 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
       return;
     }
     if (!firmaCarga) {
-      setMensaje({ tipo: 'error', texto: 'Falta la firma de quien autoriza la salida' });
+      setMensaje({ tipo: 'error', texto: 'Falta la firma de quien lleva el pedido' });
       return;
     }
 
@@ -404,11 +555,6 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
       await pedidosRepository.despachar(pesando.id, {
         ...carga,
         tiempoEstimadoMinutos: tiempoEstimado,
-        asignaciones: distribucion.map((item) => ({
-          proveedor_id: Number(item.proveedor_id),
-          unidades: Number(item.unidades),
-          kilos: Number(item.kilos),
-        })),
         foto: fotosCarga[0],
         fotosExtra: fotosCarga.slice(1),
         firma: firmaCarga,
@@ -424,76 +570,173 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
     }
   };
 
+  const confirmarRecepcion = async (evento) => {
+    evento.preventDefault();
+    if (!recibiendo || recibiendo.estado !== 'RECOGIDO') {
+      setMensaje({ tipo: 'error', texto: 'Solo puedes entregar un pedido que está en camino.' });
+      return;
+    }
+
+    const unidades = Number(formRecepcion.unidades_recibidas);
+    if (!Number.isInteger(unidades) || unidades < 0) {
+      setMensaje({ tipo: 'error', texto: 'Ingresa un número entero de unidades recibidas.' });
+      return;
+    }
+    if (unidades > recibiendo.unidades) {
+      setMensaje({
+        tipo: 'error',
+        texto: `No puedes recibir más de ${recibiendo.unidades} unidades.`,
+      });
+      return;
+    }
+    if (!formRecepcion.recibido_por.trim()) {
+      setMensaje({ tipo: 'error', texto: 'Escribe quién recibió el pedido en la sucursal.' });
+      return;
+    }
+    if (!fotoRecepcion) {
+      setMensaje({ tipo: 'error', texto: 'Adjunta la foto de la entrega.' });
+      return;
+    }
+    if (!firmaRecepcion) {
+      setMensaje({ tipo: 'error', texto: 'Falta la firma de quien recibió el pedido.' });
+      return;
+    }
+
+    const faltantes = unidades < recibiendo.unidades;
+    if (faltantes && !formRecepcion.observaciones.trim()) {
+      setMensaje({ tipo: 'error', texto: 'Hay faltantes: describe en observaciones qué faltó.' });
+      return;
+    }
+
+    try {
+      setEnviandoRecepcion(true);
+      await pedidosRepository.confirmarRecepcion(recibiendo.id, {
+        unidades_recibidas: unidades,
+        recibido_por: formRecepcion.recibido_por,
+        observaciones: formRecepcion.observaciones,
+        fotosExtra: fotosExtraRecepcion,
+        foto: fotoRecepcion,
+        firma: evidenciasRepository.dataUrlABlob(firmaRecepcion),
+      });
+      setMensaje({
+        tipo: faltantes ? 'aviso' : 'exito',
+        texto: faltantes
+          ? `Entrega registrada con faltantes: pediste ${recibiendo.unidades} y recibió ${unidades}.`
+          : 'Entrega registrada con foto y firma. El pedido quedó entregado.',
+      });
+      setRecibiendo(null);
+      await cargar({ silencioso: true });
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo registrar la entrega.' });
+    } finally {
+      setEnviandoRecepcion(false);
+    }
+  };
+
   const ejecutarAccion = (p, accion) => {
     if (accion.siguiente === 'RECOGIDO') {
       abrirCarga(p);
       return;
     }
+    if (accion.siguiente === 'ENTREGADO') {
+      abrirRecepcion(p);
+      return;
+    }
     cambiarEstado(p, accion.siguiente);
   };
 
-  const abrirEstimacionPreparacion = (pedido) => {
-    const estimacion = pedido.preparacion_estimada_hasta
-      ? new Date(pedido.preparacion_estimada_hasta).getTime()
-      : NaN;
-    const minutosRestantes = Number.isFinite(estimacion)
-      ? Math.max(1, Math.ceil((estimacion - Date.now()) / 60000))
-      : '';
-    setPedidoEstimacion(pedido);
-    setTiempoPreparacionMinutos(String(minutosRestantes));
+  const cambiarArchivoPedido = async (pedido) => {
+    const archivado = archivoPersonal.ids.has(String(pedido.id));
+    try {
+      setArchivandoPedidoId(pedido.id);
+      if (archivado) await archivoPersonal.restaurar(pedido.id);
+      else await archivoPersonal.archivar(pedido.id);
+      setMensaje({
+        tipo: 'exito',
+        texto: archivado
+          ? `Pedido #${pedido.id} restaurado en tu vista.`
+          : `Pedido #${pedido.id} archivado solo para tu cuenta.`,
+      });
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: err.message || 'No se pudo actualizar el archivo personal.' });
+    } finally {
+      setArchivandoPedidoId(null);
+    }
   };
 
+  const pedidosMostrados = useMemo(
+    () => {
+      const porArchivo = puedeArchivar
+        ? pedidos.filter((pedido) => (
+          archivoPersonal.ids.has(String(pedido.id)) === verArchivadosPersonales
+        ))
+        : pedidos;
+      if (!filtroSucursal) return porArchivo;
+      return porArchivo.filter((pedido) => (
+        String(pedido.sucursal_id) === String(filtroSucursal.id)
+        && (verArchivadosPersonales || ['LISTO', 'RECOGIDO'].includes(pedido.estado))
+      ));
+    },
+    [archivoPersonal.ids, filtroSucursal, pedidos, puedeArchivar, verArchivadosPersonales]
+  );
   const porEstado = useMemo(
-    () => ORDEN.map((e) => ({ estado: e, items: pedidos.filter((p) => p.estado === e) })).filter((g) => g.items.length > 0),
-    [pedidos]
+    () => ORDEN.map((e) => ({ estado: e, items: pedidosMostrados.filter((p) => p.estado === e) })).filter((g) => g.items.length > 0),
+    [pedidosMostrados]
+  );
+  const cantidadArchivada = useMemo(
+    () => pedidos.filter((pedido) => archivoPersonal.ids.has(String(pedido.id))).length,
+    [archivoPersonal.ids, pedidos]
   );
 
-  const pendientesAccion = pedidos.filter((p) => acciones.some((a) => a.estado === p.estado)).length;
+  useEffect(() => {
+    if (!pedidoObjetivo) {
+      pedidoObjetivoDesplazadoRef.current = null;
+      return;
+    }
+    if (!pedidos.length || pedidoObjetivoDesplazadoRef.current === pedidoObjetivo) return;
+    const objetivo = pedidos.find((pedido) => String(pedido.id) === String(pedidoObjetivo));
+    if (!objetivo) return;
+
+    setDestacadoId(Number(pedidoObjetivo));
+    if (puedeArchivar && archivoPersonal.cargando) return;
+    const archivado = puedeArchivar && archivoPersonal.ids.has(String(objetivo.id));
+    if (archivado !== verArchivadosPersonales) {
+      setVerArchivadosPersonales(archivado);
+      return;
+    }
+
+    const grupo = porEstado.find(({ estado }) => estado === objetivo.estado);
+    if (grupo?.items.length > LIMITE_PEDIDOS_POR_ESTADO && !estadosExpandidos[objetivo.estado]) {
+      setEstadosExpandidos((actuales) => ({ ...actuales, [objetivo.estado]: true }));
+      return;
+    }
+
+    const destino = document.getElementById(`pedido-${pedidoObjetivo}`);
+    if (destino) {
+      destino.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      pedidoObjetivoDesplazadoRef.current = pedidoObjetivo;
+    }
+  }, [
+    archivoPersonal.cargando,
+    archivoPersonal.ids,
+    estadosExpandidos,
+    pedidoObjetivo,
+    pedidos,
+    puedeArchivar,
+    porEstado,
+    verArchivadosPersonales,
+  ]);
+
+  const pendientesAccion = pedidosMostrados.filter((p) => acciones.some((a) => a.estado === p.estado)).length;
   const puedeVerInventario = ['operador_planta', 'administrador', 'superadmin'].includes(perfil?.roles?.nombre);
-  const proveedoresInventarioPorId = useMemo(
-    () => new Map(proveedoresInventario.map((proveedor) => [String(proveedor.id), proveedor])),
-    [proveedoresInventario],
-  );
-  const inventarioAvicolaActiva = inventarioAvicola.filter(
-    (fila) => proveedoresInventarioPorId.get(String(fila.proveedor_id))?.activo !== false,
-  );
-  const totalesInventarioAvicola = inventarioAvicolaActiva.reduce((total, fila) => ({
-    unidades: total.unidades + Number(fila.unidades_hoy || 0),
-    kilos: total.kilos + Number(fila.kilos_hoy || 0),
-  }), { unidades: 0, kilos: 0 });
 
   const actualizarInventario = async () => {
     setActualizandoInventario(true);
     setErrorDisponibilidad('');
-    setErrorInventarioAvicola('');
     try {
       setDisponibilidad(await pedidosRepository.obtenerDisponibilidadPedidosPlanta());
     } catch (err) {
       setErrorDisponibilidad(err.message || 'No se pudo actualizar el inventario de planta');
-    }
-
-    try {
-      const iniciado = await pedidosRepository.inventarioAvicolaEstaIniciado();
-      setControlInventarioAvicolaIniciado(iniciado);
-      if (!iniciado) {
-        setInventarioAvicola([]);
-        setProveedoresInventario([]);
-        setErrorInventarioAvicola('El control automático por avícola no está activo. Ejecuta la migración INVENTARIO_POR_AVICOLA.sql.');
-        return;
-      }
-
-      const hoy = new Date();
-      const fecha = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
-      const [filas, listaProveedores] = await Promise.all([
-        pedidosRepository.listarInventarioPorAvicola({ desde: fecha, hasta: fecha }),
-        proveedoresRepository.listar(),
-      ]);
-      setInventarioAvicola(filas);
-      setProveedoresInventario(listaProveedores);
-    } catch (err) {
-      setErrorInventarioAvicola(err.message || 'No se pudo cargar el detalle por avícola.');
-      setInventarioAvicola([]);
-      setProveedoresInventario([]);
     } finally {
       setActualizandoInventario(false);
     }
@@ -503,7 +746,7 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
     <div className={`min-h-screen ${darkMode ? 'bg-slate-950 text-slate-100' : 'bg-gray-100 text-gray-900'}`}>
       <header className={`sticky top-0 z-20 border-b backdrop-blur-xl ${darkMode ? 'bg-slate-950/90 border-slate-800' : 'bg-white/90 border-gray-200'}`}>
         <div className="max-w-5xl mx-auto px-4 md:px-6 py-3 md:py-4">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button
               onClick={() => navigate('/panel')}
               className={`p-2.5 rounded-xl border transition ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800' : 'bg-gray-50 border-gray-300 text-gray-600 hover:bg-gray-100'}`}
@@ -539,6 +782,30 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
                 <span className="hidden sm:inline">Inventario</span>
               </button>
             )}
+            {perfil?.roles?.nombre === 'operador_planta' && (
+              <button
+                type="button"
+                onClick={abrirEstimacionPreparacionFecha}
+                disabled={fechasDisponiblesEstimacion.length === 0 || cargandoResumen || procesandoEstimacionFecha}
+                title={fechasDisponiblesEstimacion.length > 0
+                  ? 'Asignar tiempo de preparación por fecha'
+                  : 'No hay fechas con pedidos en preparación'}
+                aria-label="Asignar tiempo de preparación por fecha"
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  darkMode
+                    ? 'border-blue-800 bg-blue-950/50 text-blue-300 hover:bg-blue-900/50'
+                    : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                }`}
+              >
+                <Clock3 size={17} />
+                <span className="hidden sm:inline">Tiempo preparación</span>
+                {fechasDisponiblesEstimacion.length > 0 && (
+                  <span className="rounded-full bg-blue-600/10 px-1.5 py-0.5 text-[10px]">
+                    {fechasDisponiblesEstimacion.length}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               onClick={toggleTheme}
               className={`p-2.5 rounded-xl border transition ${darkMode ? 'bg-slate-900 border-slate-800 text-amber-400' : 'bg-gray-50 border-gray-300 text-amber-500'}`}
@@ -557,7 +824,12 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 md:px-6 py-5 space-y-5">
+      <main className={`${compactoPlanta
+        ? 'max-w-7xl py-4 space-y-4'
+        : panelLateral
+          ? 'w-full py-5 space-y-5'
+          : 'max-w-5xl py-5 space-y-5'} mx-auto px-4 md:px-6`}
+      >
         {pedidoObjetivo && (
           <div
             role="status"
@@ -596,206 +868,545 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
           </div>
         )}
 
-        {cargando ? (
-          <div className={`flex items-center justify-center gap-2 py-20 ${muted}`}>
-            <Loader2 size={20} className="animate-spin" /> Cargando pedidos...
-          </div>
-        ) : pedidos.length === 0 ? (
-          <div className={`${card} border rounded-2xl py-16 text-center ${muted}`}>
-            <ShoppingCart size={28} className="mx-auto mb-2 opacity-40" />
-            <p className="text-sm font-semibold">No hay pedidos registrados</p>
-          </div>
-        ) : (
-          porEstado.map(({ estado, items }) => (
-            <section key={estado}>
-              <div className="flex items-center gap-2 mb-2.5">
-                <h2 className={`text-xs font-bold uppercase tracking-wider ${muted}`}>{ESTADOS[estado]}</h2>
-                <span className={`px-2 py-0.5 text-[10px] font-bold rounded-lg border ${BADGE[estado]}`}>{items.length}</span>
+        <div className={compactoPlanta
+          ? 'grid items-start gap-4 md:grid-cols-[minmax(13rem,0.7fr)_minmax(0,2fr)]'
+          : panelLateral
+            ? 'grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]'
+            : 'space-y-5'}
+        >
+          {panelLateral && (
+            <aside className="min-w-0 space-y-4 xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto">
+              {panelLateral}
+            </aside>
+          )}
+          {mostrarResumenPedidosPorCompletar && (
+            <section
+              className={`${card} space-y-2 rounded-xl border p-3 md:sticky md:top-4 md:max-h-[calc(100vh-2rem)] md:overflow-y-auto`}
+              aria-label="Resumen de pedidos por completar por fecha"
+            >
+              <div>
+                <h2 className={`text-base font-black ${strong}`}>Pedidos por completar por fecha</h2>
+                <p className={`mt-1 text-xs ${muted}`}>
+                  Incluye aprobados y en preparación. Al marcar un pedido como listo, se descuenta del total.
+                </p>
               </div>
-              <div className="space-y-2.5">
-                {items.map((p) => {
-                  const disponibles = acciones.filter((a) => a.estado === estado);
-                  const accion = disponibles[0];
-                  const requiereStock = accion?.siguiente === 'EN_PREPARACION';
-                  const stockVerificado = Boolean(disponibilidad) && !errorDisponibilidad;
-                  const stockInsuficiente = requiereStock
-                    && stockVerificado
-                    && Number(disponibilidad.unidades_disponibles) < Number(p.unidades);
-                  const esperaStock = requiereStock && !stockVerificado;
-                  return (
-                    <div
-                      key={p.id}
-                      id={`pedido-${p.id}`}
-                      className={`${card} border rounded-2xl p-4 ${
-                        destacadoId === p.id
-                          ? 'ring-2 ring-amber-500 border-amber-500/60'
-                          : ''
-                      }`}
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className={`p-2.5 rounded-xl shrink-0 ${darkMode ? 'bg-slate-800' : 'bg-gray-100'}`}>
-                          <Store size={17} className="text-amber-500" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className={`text-sm font-bold ${strong}`}>{p.sucursales?.nombre || 'Sucursal'}</span>
-                            {p.sucursales?.sector && (
-                              <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md border ${BADGE[estado]}`}>
-                                {p.sucursales.sector}
-                              </span>
-                            )}
-                            <span className={`text-[11px] ${muted}`}>#{p.id}</span>
-                            {p.emergencia && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-bold text-red-500">
-                                <AlertCircle size={11} /> Emergencia
+              {cargandoResumen ? (
+                <p className={`text-sm ${muted}`}>Calculando pedidos por completar...</p>
+              ) : errorResumen ? (
+                <p role="alert" className="text-sm font-semibold text-red-500">
+                  No se pudo cargar el resumen: {errorResumen}
+                </p>
+              ) : resumenPorCompletar.length === 0 ? (
+                <p className={`text-sm ${muted}`}>No hay pedidos por completar.</p>
+              ) : (
+                <div className="grid gap-2">
+                  {resumenPorCompletar.map((resumen) => {
+                    const pedidosPreparacion = obtenerPedidosEnPreparacion(resumen);
+                    return (
+                      <button
+                        type="button"
+                        key={resumen.fecha}
+                        onClick={() => {
+                          setResumenSeleccionadoFecha(resumen.fecha);
+                        }}
+                        aria-label={`Ver detalle de ${resumen.totalUnidades} unidades por completar para ${formatearFechaPedido(resumen.fecha)}${pedidosPreparacion.length ? `; ${pedidosPreparacion.length} pedidos en preparación disponibles para estimar` : ''}`}
+                        className={`w-full rounded-lg border border-l-4 p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 ${
+                          darkMode
+                            ? 'border-blue-500/40 border-l-blue-400 bg-blue-500/10 hover:bg-blue-500/20 focus-visible:ring-blue-400'
+                            : 'border-blue-300 border-l-blue-600 bg-blue-100 hover:bg-blue-200 focus-visible:ring-blue-500'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                          <h3 className={`flex items-center gap-1.5 text-sm font-bold ${strong}`}>
+                            <CalendarDays size={14} className={darkMode ? 'text-blue-300' : 'text-blue-700'} />
+                            {formatearFechaPedido(resumen.fecha)}
+                          </h3>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <p className={`text-xs ${normal}`}>
+                              {resumen.cantidadPedidos} {resumen.cantidadPedidos === 1 ? 'pedido por completar' : 'pedidos por completar'}
+                            </p>
+                            {pedidosPreparacion.length > 0 && (
+                              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                darkMode ? 'bg-blue-500/20 text-blue-200' : 'bg-blue-200 text-blue-900'
+                              }`}>
+                                {pedidosPreparacion.length} en preparación
                               </span>
                             )}
                           </div>
+                        </div>
+                        <p className={`mt-1 text-xl font-black ${darkMode ? 'text-blue-200' : 'text-blue-900'}`}>
+                          {new Intl.NumberFormat('es-BO').format(resumen.totalUnidades)} unidades
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
 
-                          <p className={`mt-1.5 text-sm ${normal}`}>
-                            <span className="font-bold">{p.unidades} unidades</span>
-                            {Number(p.kilos_despachados) > 0 && <span className={muted}> · {p.kilos_despachados} kg</span>}
-                          </p>
-                          {['EN_PREPARACION', 'RECOGIDO'].includes(estado) && (() => {
-                            const estimacion = obtenerEstimacionPedido(p, ahora);
-                            const esPreparacion = estado === 'EN_PREPARACION';
-                            return (
-                              <div className={`mt-2 rounded-lg px-3 py-2 text-xs ${
-                                esPreparacion
-                                  ? darkMode ? 'bg-blue-500/10 text-blue-300' : 'bg-blue-50 text-blue-800'
-                                  : darkMode ? 'bg-cyan-500/10 text-cyan-300' : 'bg-cyan-50 text-cyan-800'
-                              }`}>
-                                {estimacion ? (
-                                  <p className="font-semibold">
-                                    {estimacion.vencida
-                                      ? `Se cumplió la hora estimada (${estimacion.hora})`
-                                      : `${esPreparacion ? 'Listo' : 'Llega'} aproximadamente en ${estimacion.minutosRestantes} min · ${estimacion.hora}`}
-                                  </p>
-                                ) : (
-                                  <p className="font-semibold">
-                                    {esPreparacion
-                                      ? 'Planta aún no informó el tiempo estimado de preparación.'
-                                      : 'Aún no se registró la hora estimada de llegada.'}
-                                  </p>
+          <div
+            ref={listaPedidosRef}
+            id="pedidos-operacion-lista"
+            className={compactoPlanta ? 'min-w-0 space-y-4' : 'min-w-0 space-y-5 scroll-mt-24'}
+          >
+            {filtroSucursal && (
+              <div className={`${card} flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3`}>
+                <div>
+                  <p className={`text-xs font-semibold ${muted}`}>
+                    {verArchivadosPersonales ? 'Pedidos archivados de' : 'Pedidos listos para recoger en'}
+                  </p>
+                  <p className={`text-sm font-bold ${strong}`}>{filtroSucursal.nombre}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onLimpiarFiltroSucursal}
+                  className={`rounded-lg border px-3 py-2 text-xs font-bold transition ${
+                    darkMode
+                      ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                      : 'border-gray-300 text-gray-700 hover:bg-gray-100'
+                  }`}
+                >
+                  Mostrar todos los pedidos
+                </button>
+              </div>
+            )}
+            {puedeArchivar && (
+              <div className={`${card} rounded-xl border p-3`}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className={`text-sm font-bold ${strong}`}>
+                      {verArchivadosPersonales ? 'Pedidos archivados' : 'Pedidos activos'}
+                    </p>
+                    <p className={`mt-1 text-xs ${muted}`}>
+                      El archivado solo oculta pedidos entregados o cancelados en tu cuenta.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setVerArchivadosPersonales((actual) => !actual)}
+                    disabled={archivoPersonal.cargando || Boolean(archivoPersonal.error)}
+                    className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                      darkMode
+                        ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                        : 'border-gray-300 text-gray-700 hover:bg-gray-100'
+                    }`}
+                  >
+                    {verArchivadosPersonales ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+                    {verArchivadosPersonales ? 'Ver pedidos activos' : `Ver archivados (${cantidadArchivada})`}
+                  </button>
+                </div>
+                {archivoPersonal.error && (
+                  <p role="alert" className="mt-2 text-xs font-semibold text-red-500">
+                    No se pudo cargar tu archivo personal: {archivoPersonal.error}
+                  </p>
+                )}
+              </div>
+            )}
+            {cargando || (puedeArchivar && archivoPersonal.cargando) ? (
+              <div className={`flex items-center justify-center gap-2 py-20 ${muted}`}>
+                <Loader2 size={20} className="animate-spin" /> Cargando pedidos...
+              </div>
+            ) : pedidosMostrados.length === 0 ? (
+              <div className={`${card} border rounded-2xl py-16 text-center ${muted}`}>
+                <ShoppingCart size={28} className="mx-auto mb-2 opacity-40" />
+                <p className="text-sm font-semibold">
+                  {verArchivadosPersonales
+                    ? (filtroSucursal
+                      ? `No hay pedidos archivados para ${filtroSucursal.nombre}`
+                      : 'No tienes pedidos archivados')
+                    : filtroSucursal
+                    ? `No hay pedidos listos para recoger en ${filtroSucursal.nombre}`
+                    : 'No hay pedidos registrados'}
+                </p>
+              </div>
+            ) : (
+              porEstado.map(({ estado, items }) => (
+                <section key={estado}>
+                  <div className={`flex flex-wrap items-center justify-between gap-2 ${compactoPlanta ? 'mb-2' : 'mb-2.5'}`}>
+                    <div className="flex items-center gap-2">
+                      <h2 className={`text-xs font-bold uppercase tracking-wider ${muted}`}>{ESTADOS[estado]}</h2>
+                      <span className={`px-2 py-0.5 text-[10px] font-bold rounded-lg border ${BADGE[estado]}`}>{items.length}</span>
+                    </div>
+                    {items.length > LIMITE_PEDIDOS_POR_ESTADO && (
+                      <button
+                        type="button"
+                        aria-expanded={Boolean(estadosExpandidos[estado])}
+                        aria-controls={`pedidos-estado-${estado}`}
+                        onClick={() => setEstadosExpandidos((actuales) => ({
+                          ...actuales,
+                          [estado]: !actuales[estado],
+                        }))}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold transition ${
+                          darkMode ? 'text-cyan-300 hover:bg-cyan-500/10' : 'text-cyan-700 hover:bg-cyan-50'
+                        }`}
+                      >
+                        {estadosExpandidos[estado] ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                        {estadosExpandidos[estado] ? 'Ver menos' : 'Ver más'}
+                      </button>
+                    )}
+                  </div>
+                  <div
+                    id={`pedidos-estado-${estado}`}
+                    className={compactoPlanta ? 'grid grid-cols-1 gap-2 md:grid-cols-2' : 'space-y-2.5'}
+                  >
+                    {(estadosExpandidos[estado] ? items : items.slice(0, LIMITE_PEDIDOS_POR_ESTADO)).map((p) => {
+                      const disponibles = acciones.filter((a) => a.estado === estado);
+                      const accion = disponibles[0];
+                      const requiereStock = accion?.siguiente === 'EN_PREPARACION';
+                      const stockVerificado = Boolean(disponibilidad) && !errorDisponibilidad;
+                      const stockInsuficiente = requiereStock
+                        && stockVerificado
+                        && Number(disponibilidad.unidades_disponibles) < Number(p.unidades);
+                      const esperaStock = requiereStock && !stockVerificado;
+                      const pedidoArchivado = archivoPersonal.ids.has(String(p.id));
+                      return (
+                        <div
+                          key={p.id}
+                          id={`pedido-${p.id}`}
+                          className={`${card} border ${compactoPlanta ? 'rounded-xl p-3' : 'rounded-2xl p-4'} ${
+                            destacadoId === p.id
+                              ? 'ring-2 ring-amber-500 border-amber-500/60'
+                              : ''
+                          }`}
+                        >
+                          <div className={`flex items-start ${compactoPlanta ? 'gap-2' : 'gap-3'}`}>
+                            <div className={`${compactoPlanta ? 'p-2' : 'p-2.5'} rounded-xl shrink-0 ${darkMode ? 'bg-slate-800' : 'bg-gray-100'}`}>
+                              <Store size={compactoPlanta ? 15 : 17} className="text-amber-500" />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className={`${compactoPlanta ? 'text-[13px]' : 'text-sm'} font-bold ${strong}`}>{p.sucursales?.nombre || 'Sucursal'}</span>
+                                {p.sucursales?.sector && (
+                                  <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md border ${BADGE[estado]}`}>
+                                    {p.sucursales.sector}
+                                  </span>
+                                )}
+                                <span className={`text-[11px] ${muted}`}>#{p.id}</span>
+                                {p.emergencia && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-bold text-red-500">
+                                    <AlertCircle size={11} /> Emergencia
+                                  </span>
                                 )}
                               </div>
-                            );
-                          })()}
-                          <p className={`mt-1 flex items-center gap-1.5 text-xs ${muted}`}>
-                            <CalendarDays size={12} /> Para el {new Date(`${p.fecha}T00:00:00`).toLocaleDateString('es-BO', { day: 'numeric', month: 'long' })}
-                            <span className="ml-1">· pedido {new Date(p.creado_en).toLocaleDateString('es-BO')}</span>
-                          </p>
-                          {p.observaciones && <p className={`mt-2 text-xs italic ${muted}`}>“{p.observaciones}”</p>}
-                          {p.estado === 'RECHAZADO' && p.motivo_rechazo && (
-                            <p className={`mt-2 rounded-lg border border-rose-500/20 bg-rose-500/5 px-3 py-2 text-xs ${normal}`}>
-                              <span className="font-bold text-rose-400">Motivo del rechazo: </span>
-                              {p.motivo_rechazo}
-                            </p>
-                          )}
 
-                          {accion && (
-                            <button
-                              onClick={() => ejecutarAccion(p, accion)}
-                              disabled={procesando === p.id || stockInsuficiente || esperaStock}
-                              className={`mt-3 w-full flex items-center justify-center gap-2 ${accion.clase} disabled:opacity-60 px-4 py-2.5 rounded-xl text-sm font-bold transition`}
-                            >
-                              {procesando === p.id ? <Loader2 size={16} className="animate-spin" /> : <accion.icono size={16} />}
-                              {stockInsuficiente
-                                ? 'Stock insuficiente'
-                                : esperaStock
-                                  ? 'Verificando inventario...'
-                                  : accion.texto}
-                            </button>
-                          )}
-                          {perfil?.roles?.nombre === 'operador_planta' && estado === 'EN_PREPARACION' && (
-                            <button
-                              type="button"
-                              onClick={() => abrirEstimacionPreparacion(p)}
-                              disabled={procesando === p.id}
-                              className={`mt-2 w-full rounded-xl border px-4 py-2.5 text-sm font-bold transition disabled:opacity-60 ${
-                                darkMode
-                                  ? 'border-blue-500/30 text-blue-300 hover:bg-blue-500/10'
-                                  : 'border-blue-300 text-blue-700 hover:bg-blue-50'
-                              }`}
-                            >
-                              {p.preparacion_estimada_hasta ? 'Actualizar tiempo estimado' : 'Informar tiempo estimado'}
-                            </button>
-                          )}
-                          {stockInsuficiente && (
-                            <p className="mt-2 text-xs font-semibold text-amber-500">
-                              Este pedido necesita {p.unidades} unidades y quedan {disponibilidad.unidades_disponibles} disponibles. No se inicia hasta reponer inventario.
-                            </p>
-                          )}
-                          {requiereStock && errorDisponibilidad && (
-                            <p className="mt-2 text-xs font-semibold text-red-500">
-                              No se puede iniciar sin verificar el inventario.
-                            </p>
-                          )}
+                              <p className={`${compactoPlanta ? 'mt-1' : 'mt-1.5'} ${compactoPlanta ? 'text-[13px]' : 'text-sm'} ${normal}`}>
+                                <span className="font-bold">{p.unidades} unidades</span>
+                                {Number(p.kilos_despachados) > 0 && <span className={muted}> · {p.kilos_despachados} kg</span>}
+                              </p>
+                              {['EN_PREPARACION', 'RECOGIDO'].includes(estado) && (() => {
+                                const estimacion = obtenerEstimacionPedido(p, ahora);
+                                const esPreparacion = estado === 'EN_PREPARACION';
+                                return (
+                                  <div className={`mt-2 rounded-lg px-3 py-2 text-xs ${
+                                    esPreparacion
+                                      ? darkMode ? 'bg-blue-500/10 text-blue-300' : 'bg-blue-50 text-blue-800'
+                                      : darkMode ? 'bg-cyan-500/10 text-cyan-300' : 'bg-cyan-50 text-cyan-800'
+                                  }`}>
+                                    {estimacion ? (
+                                      <p className="font-semibold">
+                                        {estimacion.vencida
+                                          ? `Se cumplió la hora estimada (${estimacion.hora})`
+                                          : `${esPreparacion ? 'Listo' : 'Llega'} aproximadamente en ${estimacion.minutosRestantes} min · ${estimacion.hora}`}
+                                      </p>
+                                    ) : (
+                                      <p className="font-semibold">
+                                        {esPreparacion
+                                          ? 'Planta aún no informó el tiempo estimado de preparación.'
+                                          : 'Aún no se registró la hora estimada de llegada.'}
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                              <p className={`mt-1 flex items-center gap-1.5 ${compactoPlanta ? 'text-[11px]' : 'text-xs'} ${muted}`}>
+                                <CalendarDays size={12} /> Para el {new Date(`${p.fecha}T00:00:00`).toLocaleDateString('es-BO', { day: 'numeric', month: 'long' })}
+                                <span className="ml-1">· pedido {new Date(p.creado_en).toLocaleDateString('es-BO')}</span>
+                              </p>
+                              {p.observaciones && <p className={`mt-2 text-xs italic ${muted}`}>“{p.observaciones}”</p>}
+                              {p.estado === 'RECHAZADO' && p.motivo_rechazo && (
+                                <p className={`mt-2 rounded-lg border border-rose-500/20 bg-rose-500/5 px-3 py-2 text-xs ${normal}`}>
+                                  <span className="font-bold text-rose-400">Motivo del rechazo: </span>
+                                  {p.motivo_rechazo}
+                                </p>
+                              )}
 
-                          {!accion && estado === 'ENTREGADO' && p.pedido_recepciones?.[0] && (
-                            <p className={`mt-2 text-xs font-semibold text-emerald-500`}>
-                              Recibió {p.pedido_recepciones[0].unidades_recibidas} unidades
-                            </p>
-                          )}
+                              {accion && (
+                                <button
+                                  onClick={() => ejecutarAccion(p, accion)}
+                                  disabled={procesando === p.id || stockInsuficiente || esperaStock}
+                                  className={`${compactoPlanta ? 'mt-2 py-2 text-xs' : 'mt-3 py-2.5 text-sm'} w-full flex items-center justify-center gap-2 ${accion.clase} disabled:opacity-60 px-4 rounded-xl font-bold transition`}
+                                >
+                                  {procesando === p.id ? <Loader2 size={16} className="animate-spin" /> : <accion.icono size={16} />}
+                                  {stockInsuficiente
+                                    ? 'Stock insuficiente'
+                                    : esperaStock
+                                      ? 'Verificando inventario...'
+                                      : accion.texto}
+                                </button>
+                              )}
+                              {stockInsuficiente && (
+                                <p className="mt-2 text-xs font-semibold text-amber-500">
+                                  Este pedido necesita {p.unidades} unidades y quedan {disponibilidad.unidades_disponibles} disponibles. No se inicia hasta reponer inventario.
+                                </p>
+                              )}
+                              {requiereStock && errorDisponibilidad && (
+                                <p className="mt-2 text-xs font-semibold text-red-500">
+                                  No se puede iniciar sin verificar el inventario.
+                                </p>
+                              )}
+
+                              {!accion && estado === 'ENTREGADO' && p.pedido_recepciones?.[0] && (
+                                <p className={`mt-2 text-xs font-semibold text-emerald-500`}>
+                                  Recibió {p.pedido_recepciones[0].unidades_recibidas} unidades
+                                </p>
+                              )}
+                              {puedeArchivar && ESTADOS_ARCHIVABLES.includes(estado) && (
+                                <button
+                                  type="button"
+                                  onClick={() => cambiarArchivoPedido(p)}
+                                  disabled={archivandoPedidoId === p.id || archivoPersonal.cargando || Boolean(archivoPersonal.error)}
+                                  className={`mt-2 inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                                    darkMode
+                                      ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                                      : 'border-gray-300 text-gray-700 hover:bg-gray-100'
+                                  }`}
+                                >
+                                  {archivandoPedidoId === p.id
+                                    ? <Loader2 size={14} className="animate-spin" />
+                                    : pedidoArchivado ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+                                  {pedidoArchivado ? 'Restaurar pedido' : 'Archivar para mí'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ))
-        )}
+                      );
+                    })}
+                  </div>
+                </section>
+              ))
+            )}
+          </div>
+        </div>
       </main>
 
-      {pedidoEstimacion && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+      {resumenSeleccionado && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onClick={(evento) => {
+            if (evento.target === evento.currentTarget) {
+              setResumenSeleccionadoFecha(null);
+            }
+          }}
+        >
           <section
             role="dialog"
             aria-modal="true"
-            aria-labelledby="tiempo-preparacion-titulo"
+            aria-labelledby="resumen-completar-detalle-titulo"
+            className={`${card} my-4 max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border p-5 shadow-2xl`}
+          >
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h2 id="resumen-completar-detalle-titulo" className={`text-lg font-black ${strong}`}>
+                  Detalle del {formatearFechaPedido(resumenSeleccionado.fecha)}
+                </h2>
+                <p className={`mt-1 text-xs ${muted}`}>
+                  Origen de los pedidos por completar, agrupados por sucursal.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResumenSeleccionadoFecha(null)}
+                className={`rounded-xl p-2 ${muted} hover:bg-slate-500/10`}
+                aria-label="Cerrar detalle"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className={`mb-4 flex items-center justify-between gap-3 rounded-xl border p-3 ${
+              darkMode ? 'border-slate-700 bg-slate-950/40' : 'border-gray-200 bg-gray-50'
+            }`}>
+              <span className={`text-sm ${normal}`}>
+                {resumenSeleccionado.cantidadPedidos} {resumenSeleccionado.cantidadPedidos === 1 ? 'pedido por completar' : 'pedidos por completar'}
+              </span>
+              <div className="text-right">
+                <p className={`text-[10px] ${muted}`}>Total de la fecha</p>
+                <strong className={`text-base ${strong}`}>
+                  {new Intl.NumberFormat('es-BO').format(resumenSeleccionado.totalUnidades)} unidades
+                </strong>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {resumenSeleccionado.sucursales.map((sucursal) => (
+                <section
+                  key={sucursal.sucursalId ?? sucursal.nombre}
+                  className={`rounded-xl border p-3 ${
+                    darkMode ? 'border-slate-800 bg-slate-950/40' : 'border-gray-200 bg-gray-50'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h3 className={`text-sm font-bold ${strong}`}>{sucursal.nombre}</h3>
+                      {sucursal.sector && <p className={`mt-0.5 text-xs ${muted}`}>{sucursal.sector}</p>}
+                    </div>
+                    <div className="text-right">
+                      <p className={`text-[10px] ${muted}`}>Total de esta sucursal</p>
+                      <p className={`text-sm font-black ${strong}`}>
+                        {new Intl.NumberFormat('es-BO').format(sucursal.totalUnidades)} unidades
+                      </p>
+                      <p className={`text-[11px] ${muted}`}>
+                        {sucursal.cantidadPedidos} {sucursal.cantidadPedidos === 1 ? 'pedido' : 'pedidos'}
+                      </p>
+                    </div>
+                  </div>
+                  <ul className={`mt-2 space-y-1 border-t pt-2 ${darkMode ? 'border-slate-800' : 'border-gray-200'}`}>
+                    {sucursal.pedidos.map((pedido) => (
+                      <li key={pedido.id} className={`flex items-center justify-between gap-3 text-xs ${normal}`}>
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span>Pedido #{pedido.id}</span>
+                          <span className={`rounded border px-1.5 py-0.5 text-[10px] ${BADGE[pedido.estado]}`}>
+                            {ESTADOS[pedido.estado] || pedido.estado}
+                          </span>
+                        </span>
+                        <span className="font-semibold">{pedido.unidades} unidades</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {mostrarModalEstimacionFecha && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tiempo-preparacion-fecha-titulo"
             className={`${card} w-full max-w-md rounded-2xl border p-5 shadow-2xl`}
           >
-            <h2 id="tiempo-preparacion-titulo" className={`text-lg font-black ${strong}`}>
-              {pedidoEstimacion.preparacion_estimada_hasta ? 'Actualizar' : 'Informar'} tiempo de preparación #{pedidoEstimacion.id}
+            <h2 id="tiempo-preparacion-fecha-titulo" className={`text-lg font-black ${strong}`}>
+              Asignar tiempo de preparación
             </h2>
             <p className={`mt-2 text-sm ${muted}`}>
-              El pedido ya está en preparación. Indica cuántos minutos faltan para dejarlo listo para {pedidoEstimacion.sucursales?.nombre || 'la sucursal'}.
+              Elige una fecha con pedidos en preparación. El tiempo se aplicará a todos los pedidos que sigan en ese estado para esa fecha.
             </p>
-            <label htmlFor="tiempo-preparacion-minutos" className={`mt-5 block text-xs font-semibold uppercase tracking-wider ${label}`}>
-              Tiempo estimado (minutos)
+            <label htmlFor="fecha-estimacion-preparacion" className={`mt-4 block text-xs font-semibold uppercase tracking-wider ${label}`}>
+              Fecha del pedido
+              <select
+                id="fecha-estimacion-preparacion"
+                autoFocus
+                value={fechaEstimacionSeleccionada?.fecha || ''}
+                onChange={(evento) => {
+                  const seleccion = fechasDisponiblesEstimacion.find(
+                    ({ resumen }) => resumen.fecha === evento.target.value
+                  );
+                  setFechaEstimacionSeleccionada(seleccion?.resumen || null);
+                  setErrorEstimacionFecha('');
+                }}
+                className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm font-bold outline-none focus:ring-2 ${input}`}
+              >
+                <option value="">Selecciona una fecha</option>
+                {fechasDisponiblesEstimacion.map(({ resumen, pedidos: pedidosFecha, cantidadConEstimacion }) => {
+                  const estadoEstimacion = cantidadConEstimacion === pedidosFecha.length
+                    ? 'ya asignada · actualizable'
+                    : cantidadConEstimacion > 0
+                      ? `${cantidadConEstimacion}/${pedidosFecha.length} con hora`
+                      : 'sin hora asignada';
+                  return (
+                    <option key={resumen.fecha} value={resumen.fecha}>
+                      {formatearFechaPedido(resumen.fecha)} · {pedidosFecha.length} {pedidosFecha.length === 1 ? 'pedido' : 'pedidos'} · {estadoEstimacion}
+                    </option>
+                  );
+                })}
+              </select>
             </label>
-            <input
-              id="tiempo-preparacion-minutos"
-              type="number"
-              min="1"
-              max="1440"
-              step="1"
-              required
-              autoFocus
-              value={tiempoPreparacionMinutos}
-              onChange={(e) => setTiempoPreparacionMinutos(e.target.value)}
-              className={`mt-2 w-full rounded-xl border px-4 py-3 text-lg font-bold outline-none focus:ring-2 ${input}`}
-              placeholder="Ej. 30"
-            />
-            <p className={`mt-1 text-[11px] ${muted}`}>La sucursal verá esta estimación y la hora aproximada en que estaría listo.</p>
+            {fechaEstimacionSeleccionada && (
+              <div className={`mt-3 rounded-xl border p-3 ${
+                darkMode ? 'border-slate-800 bg-slate-950/40' : 'border-gray-200 bg-gray-50'
+              }`}>
+                <p className={`text-xs font-semibold ${normal}`}>
+                  {pedidosEstimacionFecha.length} pedidos · {new Intl.NumberFormat('es-BO').format(unidadesEstimacionFecha)} unidades
+                </p>
+                <p className={`mt-1 text-[11px] ${muted}`}>
+                  Sucursales: {sucursalesEstimacionFecha.join(', ')}
+                </p>
+                <p className={`mt-1 text-[11px] ${muted}`}>
+                  {datosEstimacionFechaSeleccionada?.cantidadConEstimacion === pedidosEstimacionFecha.length
+                    ? 'Ya tiene estimación; al guardar se actualizará para todos.'
+                    : datosEstimacionFechaSeleccionada?.cantidadConEstimacion
+                      ? `Hay ${datosEstimacionFechaSeleccionada.cantidadConEstimacion} pedido(s) con hora; al guardar se actualizará para todos.`
+                      : 'Todavía no tiene hora; al guardar se asignará a todos.'}
+                </p>
+              </div>
+            )}
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <label htmlFor="tiempo-preparacion-horas" className={`block text-xs font-semibold uppercase tracking-wider ${label}`}>
+                Horas
+                <input
+                  id="tiempo-preparacion-horas"
+                  type="number"
+                  min="0"
+                  max={Number(tiempoPreparacionMinutos) > 0 ? 23 : 24}
+                  step="1"
+                  value={tiempoPreparacionHoras}
+                  onChange={(e) => {
+                    setTiempoPreparacionHoras(e.target.value);
+                    if (Number(e.target.value) === 24) setTiempoPreparacionMinutos('0');
+                  }}
+                  className={`mt-2 w-full rounded-xl border px-4 py-3 text-lg font-bold outline-none focus:ring-2 ${input}`}
+                  placeholder="0"
+                />
+              </label>
+              <label htmlFor="tiempo-preparacion-minutos" className={`block text-xs font-semibold uppercase tracking-wider ${label}`}>
+                Minutos
+                <input
+                  id="tiempo-preparacion-minutos"
+                  type="number"
+                  min="0"
+                  max={Number(tiempoPreparacionHoras) === 24 ? 0 : 59}
+                  step="1"
+                  value={tiempoPreparacionMinutos}
+                  onChange={(e) => setTiempoPreparacionMinutos(e.target.value)}
+                  className={`mt-2 w-full rounded-xl border px-4 py-3 text-lg font-bold outline-none focus:ring-2 ${input}`}
+                  placeholder="30"
+                />
+              </label>
+            </div>
+            <p className={`mt-2 text-[11px] ${muted}`}>
+              El tiempo se cuenta desde ahora. La sucursal verá la hora aproximada en que estará listo.
+            </p>
+            {errorEstimacionFecha && (
+              <p role="alert" className="mt-3 text-sm font-semibold text-red-500">
+                {errorEstimacionFecha}
+              </p>
+            )}
             <div className="mt-5 flex gap-3">
               <button
                 type="button"
-                  onClick={() => setPedidoEstimacion(null)}
-                  disabled={procesando === pedidoEstimacion.id}
+                onClick={() => {
+                  setMostrarModalEstimacionFecha(false);
+                  setFechaEstimacionSeleccionada(null);
+                  setErrorEstimacionFecha('');
+                }}
+                disabled={procesandoEstimacionFecha}
                 className={`flex-1 rounded-xl border px-4 py-3 text-sm font-semibold ${input}`}
               >
                 Cancelar
               </button>
               <button
                 type="button"
-                onClick={guardarTiempoPreparacion}
-                disabled={procesando === pedidoEstimacion.id}
+                onClick={guardarEstimacionPreparacionFecha}
+                disabled={procesandoEstimacionFecha || !fechaEstimacionSeleccionada || pedidosEstimacionFecha.length === 0}
                 className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-60"
               >
-                {procesando === pedidoEstimacion.id && <Loader2 size={16} className="animate-spin" />}
-                Guardar estimación
+                {procesandoEstimacionFecha && <Loader2 size={16} className="animate-spin" />}
+                Guardar para esta fecha
               </button>
             </div>
           </section>
@@ -826,42 +1437,6 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
               </button>
             </div>
 
-            <div className={`mb-4 rounded-xl border p-3 ${darkMode ? 'border-slate-800 bg-slate-950/40' : 'border-gray-200 bg-gray-50'}`}>
-              <h3 className={`mb-2 text-sm font-bold ${strong}`}>Saldo actual por avícola</h3>
-              <p className={`mb-2 text-xs ${muted}`}>
-                Solo se muestran las avícolas activas. Los proveedores inactivos no forman parte de este saldo activo.
-              </p>
-              {actualizandoInventario ? (
-                <p className={`flex items-center gap-2 py-2 text-xs ${muted}`}>
-                  <Loader2 size={14} className="animate-spin" /> Cargando saldos...
-                </p>
-              ) : errorInventarioAvicola ? (
-                <p role="status" className={`py-2 text-xs ${muted}`}>{errorInventarioAvicola}</p>
-              ) : controlInventarioAvicolaIniciado ? (
-                <div className="space-y-2">
-                  {inventarioAvicolaActiva.length > 0 ? inventarioAvicolaActiva.map((fila) => (
-                      <div key={fila.proveedor_id} className={`flex items-center justify-between gap-3 border-b pb-2 last:border-b-0 last:pb-0 ${darkMode ? 'border-slate-800' : 'border-gray-200'}`}>
-                        <span className={`truncate text-xs font-semibold ${normal}`}>{fila.proveedor_nombre}</span>
-                        <span className={`shrink-0 text-right text-xs ${strong}`}>
-                          {Number(fila.unidades_hoy || 0).toLocaleString('es-BO')} unid. · {Number(fila.kilos_hoy || 0).toLocaleString('es-BO', { maximumFractionDigits: 2 })} kg
-                        </span>
-                      </div>
-                    )) : (
-                      <p className={`py-2 text-xs ${muted}`}>No hay saldos asignados a avícolas activas.</p>
-                    )}
-                  <div className={`flex items-center justify-between gap-3 border-t pt-2 font-bold ${darkMode ? 'border-slate-800' : 'border-gray-200'}`}>
-                    <span className={`text-xs ${strong}`}>Total actual de avícolas activas</span>
-                    <span className={`shrink-0 text-right text-xs ${strong}`}>
-                      {totalesInventarioAvicola.unidades.toLocaleString('es-BO')} unid. · {totalesInventarioAvicola.kilos.toLocaleString('es-BO', { maximumFractionDigits: 2 })} kg
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <p className={`py-2 text-xs ${muted}`}>
-                  El detalle automático por avícola aparece al aplicar la migración de inventario.
-                </p>
-              )}
-            </div>
             {errorDisponibilidad ? (
               <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-500">
                 No se pudo consultar el inventario: {errorDisponibilidad}
@@ -870,7 +1445,7 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className={`${card} rounded-xl border p-3`}>
-                    <p className={`text-[10px] font-bold uppercase tracking-wide ${muted}`}>Stock activo disponible</p>
+                    <p className={`text-[10px] font-bold uppercase tracking-wide ${muted}`}>Stock total de planta</p>
                     <p className={`mt-1 text-xl font-black ${strong}`}>{disponibilidad.unidades_stock} <span className="text-xs font-semibold">unid.</span></p>
                     <p className={`text-xs ${muted}`}>{Number(disponibilidad.kilos_stock).toLocaleString()} kg</p>
                   </div>
@@ -931,126 +1506,27 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
               Destino: <span className={`font-bold ${normal}`}>{pesando.sucursales?.nombre}</span>
               {pesando.sucursales?.sector && ` (${pesando.sucursales.sector})`} ·
               pidió <span className={`font-bold ${normal}`}>{pesando.unidades} unidades</span>.
-              Pesá, valuá y firmá antes de que salga.
+              Registra quién lo lleva y confirma su salida.
             </p>
 
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
-                    Unidades *
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    value={carga.unidades}
-                    onChange={(e) => cambiarTotalCarga('unidades', e.target.value)}
-                    className={`w-full px-4 py-3 border rounded-xl text-lg font-bold outline-none focus:ring-2 transition ${input}`}
-                  />
-                </div>
-                <div>
-                  <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
-                    Kilos *
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    value={carga.kilos}
-                    onChange={(e) => cambiarTotalCarga('kilos', e.target.value)}
-                    placeholder="0.00"
-                    autoFocus
-                    className={`w-full px-4 py-3 border rounded-xl text-lg font-bold outline-none focus:ring-2 transition ${input}`}
-                  />
-                </div>
+              <div>
+                <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
+                  Unidades *
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={carga.unidades}
+                  onChange={(e) => setCarga((actual) => ({ ...actual, unidades: e.target.value }))}
+                  className={`w-full px-4 py-3 border rounded-xl text-lg font-bold outline-none focus:ring-2 transition ${input}`}
+                />
               </div>
-
-              <section className={`rounded-xl border p-3 ${darkMode ? 'border-slate-800 bg-slate-950/40' : 'border-gray-200 bg-gray-50'}`}>
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <div>
-                    <p className={`text-xs font-bold ${strong}`}>Origen del despacho por avícola</p>
-                    <p className={`mt-1 text-[11px] ${muted}`}>Distribuye aquí los pollos y kilos que salen de cada una.</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={agregarLineaDistribucion}
-                    className="shrink-0 rounded-lg border border-cyan-500/30 px-2.5 py-1.5 text-xs font-semibold text-cyan-500"
-                  >
-                    Agregar avícola
-                  </button>
-                </div>
-                <div className="space-y-2">
-                  {distribucion.map((item, indice) => (
-                    <div key={item.id} className="grid grid-cols-12 gap-2">
-                      <select
-                        value={item.proveedor_id}
-                        onChange={(evento) => setDistribucion((actual) => actual.map((fila, i) => (
-                          i === indice ? { ...fila, proveedor_id: evento.target.value } : fila
-                        )))}
-                        className={`col-span-12 rounded-lg border px-2 py-2 text-xs sm:col-span-5 ${input}`}
-                        aria-label={`Avícola de la parte ${indice + 1}`}
-                        required
-                      >
-                        <option value="">Selecciona avícola</option>
-                        {proveedoresActivos.map((proveedor) => (
-                          <option key={proveedor.id} value={proveedor.id}>{proveedor.nombre}</option>
-                        ))}
-                      </select>
-                      <input
-                        type="number"
-                        min="1"
-                        step="1"
-                        value={item.unidades}
-                        onChange={(evento) => setDistribucion((actual) => actual.map((fila, i) => (
-                          i === indice ? { ...fila, unidades: evento.target.value } : fila
-                        )))}
-                        placeholder="Pollos"
-                        aria-label={`Pollos de la avícola ${indice + 1}`}
-                        className={`col-span-5 rounded-lg border px-2 py-2 text-right text-xs sm:col-span-3 ${input}`}
-                        required
-                      />
-                      <input
-                        type="number"
-                        min="0.01"
-                        step="0.01"
-                        value={item.kilos}
-                        onChange={(evento) => setDistribucion((actual) => actual.map((fila, i) => (
-                          i === indice ? { ...fila, kilos: evento.target.value } : fila
-                        )))}
-                        placeholder="Kilos"
-                        aria-label={`Kilos de la avícola ${indice + 1}`}
-                        className={`col-span-5 rounded-lg border px-2 py-2 text-right text-xs sm:col-span-3 ${input}`}
-                        required
-                      />
-                      {distribucion.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setDistribucion((actual) => actual.filter((_, i) => i !== indice))}
-                          className="col-span-2 rounded-lg border border-red-500/30 px-2 text-xs font-bold text-red-500 sm:col-span-1"
-                          aria-label={`Quitar avícola ${indice + 1}`}
-                        >
-                          ×
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <p className={`mt-2 text-[11px] ${muted}`}>
-                  Repartido: {unidadesDistribuidas} / {Number(carga.unidades) || 0} pollos · {kilosDistribuidos.toFixed(2)} / {(Number(carga.kilos) || 0).toFixed(2)} kg
-                </p>
-              </section>
-
-              {carga.kilos && carga.unidades && (
-                <p className={`-mt-2 text-[11px] ${muted}`}>
-                  Promedio: {((Number(carga.kilos) / Number(carga.unidades)) || 0).toFixed(3)} kg por unidad
-                </p>
-              )}
 
               <div>
                 <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
-                  Con quién va el pollo *
+                  Nombre de quien lo lleva *
                 </label>
                 <div className="relative">
                   <Truck size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${muted} pointer-events-none`} />
@@ -1059,7 +1535,7 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
                     required
                     value={carga.transportista}
                     onChange={(e) => setCarga({ ...carga, transportista: e.target.value })}
-                    placeholder="Nombre del distribuidor o chofer"
+                    placeholder="Nombre del transportista"
                     className={`w-full pl-10 pr-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
                   />
                 </div>
@@ -1067,20 +1543,41 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
 
               <div>
                 <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
-                  Tiempo estimado de llegada (minutos) *
+                  Tiempo estimado de llegada *
                 </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="1440"
-                  step="1"
-                  required
-                  value={carga.tiempo_estimado_minutos}
-                  onChange={(e) => setCarga({ ...carga, tiempo_estimado_minutos: e.target.value })}
-                  className={`w-full px-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
-                />
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={`mb-1 block text-[11px] ${muted}`}>Horas</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max={Number(tiempoLlegadaMinutos) > 0 ? 23 : 24}
+                      step="1"
+                      required
+                      value={tiempoLlegadaHoras}
+                      onChange={(e) => {
+                        setTiempoLlegadaHoras(e.target.value);
+                        if (Number(e.target.value) === 24) setTiempoLlegadaMinutos('0');
+                      }}
+                      className={`w-full px-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
+                    />
+                  </div>
+                  <div>
+                    <label className={`mb-1 block text-[11px] ${muted}`}>Minutos</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max={Number(tiempoLlegadaHoras) === 24 ? 0 : 59}
+                      step="1"
+                      required
+                      value={tiempoLlegadaMinutos}
+                      onChange={(e) => setTiempoLlegadaMinutos(e.target.value)}
+                      className={`w-full px-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
+                    />
+                  </div>
+                </div>
                 <p className={`mt-1 text-[11px] ${muted}`}>
-                  La sucursal verá los minutos restantes y la hora aproximada de llegada.
+                  Ingresa el tiempo en horas y minutos.
                 </p>
               </div>
 
@@ -1094,7 +1591,7 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
               />
 
               <FirmaCanvas
-                titulo="Firma de quien autoriza la salida"
+                titulo="Firma de quien lo está llevando"
                 theme={{ card: 'bg-white', borde: 'border-slate-300', texto: label, tenue: muted }}
                 onCambio={(dataUrl) => setFirmaCarga(dataUrl)}
               />
@@ -1140,6 +1637,42 @@ export default function PedidosProduccion({ titulo, subtitulo, color, acciones }
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {recibiendo && (
+        <div
+          className="fixed inset-0 z-[55] flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm md:p-5"
+          onMouseDown={(evento) => {
+            if (evento.target === evento.currentTarget && !enviandoRecepcion) setRecibiendo(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-recepcion-pedido"
+            className={`max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl ${card}`}
+          >
+            <FormularioRecepcion
+              pedido={recibiendo}
+              form={formRecepcion}
+              onForm={setFormRecepcion}
+              onFoto={setFotoRecepcion}
+              onFirma={setFirmaRecepcion}
+              fotosExtra={fotosExtraRecepcion}
+              onFotosExtra={setFotosExtraRecepcion}
+              onSubmit={confirmarRecepcion}
+              onCancel={() => {
+                if (!enviandoRecepcion) setRecibiendo(null);
+              }}
+              onError={(texto) => setMensaje({ tipo: 'error', texto })}
+              enviando={enviandoRecepcion}
+              hayFaltantes={hayFaltantesEnRecepcion}
+              excede={excedeEnRecepcion}
+              faltaObservacion={faltaObservacionFaltante}
+              theme={{ input, label, muted, strong, bordeInput, hoja: card }}
+            />
+          </section>
         </div>
       )}
     </div>

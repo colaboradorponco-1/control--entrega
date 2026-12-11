@@ -46,6 +46,9 @@ const RUTA_COLOR = {
 
 const EMPTY_FORM = { nombre_completo: '', email: '', password: '', rol_id: '', nombre_sucursal: '', ruta: '', dueno_id: '' };
 
+const esCorreoYaRegistrado = (mensaje = '') =>
+  /already (?:been )?registered|user already exists/i.test(mensaje);
+
 const obtenerDatosUsuarios = async (esSuperadministrador) => {
   const [rolesDisponibles, sucursales] = await Promise.all([
     usuariosRepository.listarRoles(),
@@ -286,7 +289,13 @@ export default function GestionUsuarios() {
       cerrarModal();
       cargarDatos(true);
     } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.message || 'Error al guardar' });
+      const mensajeOriginal = err.message || 'Error al guardar';
+      const texto = esCorreoYaRegistrado(mensajeOriginal)
+        ? modal === 'crear'
+          ? 'Ya existe una cuenta con ese correo. Busca al usuario en la lista para editarlo o restablecer su contraseña; si no aparece, solicita que revisen su registro. Para crear una cuenta distinta, usa otro correo.'
+          : 'El perfil se guardó, pero el correo no cambió porque ya está asociado a otra cuenta. Usa una dirección distinta.'
+        : mensajeOriginal;
+      setMensaje({ tipo: 'error', texto });
     } finally {
       setEnviando(false);
     }

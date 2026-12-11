@@ -4,6 +4,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { supabase } from '../../config/supabaseClient';
 import { authRepository } from '../../repositories/AuthRepository';
 import { duenosRepository } from '../../repositories/duenosRepository';
+import { multasRepository } from '../../repositories/multasRepository';
+import CobroMultasPendientes from '../../components/CobroMultasPendientes';
 import {
   ArrowLeft, LogOut, Sun, Moon, Loader2, Plus, X, FileText,
   AlertTriangle, DollarSign, Eye, CheckCircle, Clock, Crown, AlertCircle,
@@ -255,7 +257,7 @@ export default function GestionRevisionesDueno() {
   return (
     <div className={`min-h-screen ${darkMode ? 'bg-slate-950 text-slate-200' : 'bg-gray-50 text-gray-800'}`}>
       <header className={`${card} border-b sticky top-0 z-30`}>
-        <div className="max-w-7xl mx-auto px-4 md:px-6 py-3 flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-4 md:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Crown size={20} className="text-amber-500" />
             <h1 className={`font-black tracking-tight ${strong}`}>Revisiones y Multas</h1>
@@ -287,7 +289,23 @@ export default function GestionRevisionesDueno() {
           </div>
         )}
 
-        <div className="flex items-center justify-between mb-6">
+        <div className="grid items-start gap-5 xl:grid-cols-2">
+          <div className="min-w-0">
+            <CobroMultasPendientes
+              tipo="revisiones"
+              titulo="Multas de revisiones pendientes de pago"
+              descripcion="Solo incluye multas enviadas al dueño. Se pagan por separado de los recargos de pedidos."
+              cargarMultas={multasRepository.listarRevisionesPendientes}
+              registrarPago={multasRepository.registrarPagoRevisiones}
+              duenos={duenos}
+              cargandoDuenos={cargando}
+              errorDuenos={duenos.length === 0 && !cargando ? 'No se encontraron dueños para filtrar.' : ''}
+              className="mt-0"
+            />
+          </div>
+
+          <div className="min-w-0">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <p className={`text-sm ${muted}`}>Crea revisiones y multas, asigna un ayudante y envía el registro al dueño cuando se adjunte evidencia.</p>
           <button
             onClick={() => {
@@ -536,7 +554,7 @@ export default function GestionRevisionesDueno() {
           </div>
         )}
 
-        <div className={`${card} mb-4 grid gap-3 rounded-2xl border p-4 sm:grid-cols-2 lg:grid-cols-4`}>
+        <div className={`${card} mb-4 grid gap-3 rounded-2xl border p-4 sm:grid-cols-2`}>
           <label className={`relative text-xs font-semibold ${muted}`}>
             Buscar título o descripción
             <Search size={15} className="pointer-events-none absolute left-3 top-9" />
@@ -747,12 +765,14 @@ export default function GestionRevisionesDueno() {
                         ))}
                       </div>
                     )}
+                    </div>
                   </div>
                 </div>
-              </div>
             ))}
           </div>
         )}
+          </div>
+        </div>
       </div>
     </div>
   );

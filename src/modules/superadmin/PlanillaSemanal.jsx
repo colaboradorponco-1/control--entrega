@@ -4,6 +4,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Loader2, RefreshCw, X } from 'luc
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { planillaRepository } from '../../repositories/planillaRepository';
+import { recepcionRepository } from '../../repositories/recepcionRepository';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import { exportarAExcel, exportarAPDF } from '../../utils/exportUtils';
 import SeccionCompras from './SeccionCompras';
@@ -43,13 +44,12 @@ export default function PlanillaSemanal() {
   const [ventasCerradas, setVentasCerradas] = useState(() => new Set());
   const [ventasEditando, setVentasEditando] = useState(false);
   const [entregas, setEntregas] = useState(() => new Map());
-  const [inventario, setInventario] = useState(() => new Map());
+  const [recepcionesPlanta, setRecepcionesPlanta] = useState([]);
   const [inventarioPlanta, setInventarioPlanta] = useState([]);
   const [ajustesInventario, setAjustesInventario] = useState([]);
   const [campo, setCampo] = useState('unidades');
   const [seccionActiva, setSeccionActiva] = useState('compras');
   const [filtroProveedorCompras, setFiltroProveedorCompras] = useState('todos');
-  const [filtroProveedorInventario, setFiltroProveedorInventario] = useState('todos');
   const [verComprasArchivadas, setVerComprasArchivadas] = useState(
     () => Boolean(location.state?.verComprasArchivadas),
   );
@@ -139,7 +139,7 @@ export default function PlanillaSemanal() {
         listaProveedores,
         filasVentas,
         filasEntregas,
-        filasInventario,
+        filasRecepcionesPlanta,
         filasInventarioPlanta,
         filasAjustesInventario,
         filasCompras,
@@ -153,7 +153,7 @@ export default function PlanillaSemanal() {
         planillaRepository.listarProveedores(),
         planillaRepository.listarVentas({ desde, hasta }),
         planillaRepository.listarEntregas({ desde, hasta }),
-        planillaRepository.listarInventario({ desde, hasta }),
+        recepcionRepository.obtenerRecepciones({ desde, hasta }),
         planillaRepository.listarInventarioPlanta({ desde, hasta }),
         planillaRepository.listarAjustesInventarioPlanta({ desde, hasta }),
         planillaRepository.comprasSemana({ desde, hasta }),
@@ -181,21 +181,12 @@ export default function PlanillaSemanal() {
       for (const fila of filasEntregas) {
         mapaEntregas.set(`${fila.fecha}|${fila.sucursal_id}`, Number(fila.unidades_entregadas) || 0);
       }
-      const mapaInventario = new Map();
-      for (const fila of filasInventario) {
-        mapaInventario.set(`${fila.fecha}|${fila.proveedor_id}`, {
-          kilos_ayer: fila.kilos_ayer,
-          kilos_entrante: fila.kilos_entrante,
-          kilos_saliente: fila.kilos_saliente,
-        });
-      }
-
       ventasRef.current = mapaVentas;
       setVentas(mapaVentas);
       setVentasCerradas(sucursalesCerradas);
       if (sucursalesCerradas.size) setVentasEditando(false);
       setEntregas(mapaEntregas);
-      setInventario(mapaInventario);
+      setRecepcionesPlanta(filasRecepcionesPlanta);
       setInventarioPlanta(filasInventarioPlanta);
       setAjustesInventario(filasAjustesInventario);
       setSucursales(listaSucursales);
@@ -708,51 +699,6 @@ export default function PlanillaSemanal() {
     });
   };
 
-  const editarInventario = (proveedor, fecha) => {
-    navigate('/planilla/captura', {
-      state: {
-        tipo: 'inventario',
-        fecha,
-        entidadId: String(proveedor.id),
-        entidadNombre: proveedor.nombre,
-      },
-    });
-  };
-
-  const traerSaldoAyer = useCallback(async ({ fechaActual, fechaAyer }) => {
-    try {
-      setGuardando(true);
-      const filas = await planillaRepository.listarInventario({ desde: fechaAyer, hasta: fechaAyer });
-      const porProveedor = new Map(filas.map((fila) => [fila.proveedor_id, fila]));
-      const activos = proveedores.filter((item) => item.activo !== false);
-      const guardados = await Promise.all(activos.map(async (proveedor) => {
-        const previo = porProveedor.get(proveedor.id);
-        const saldoHoy = previo
-          ? Number(previo.kilos_ayer) + Number(previo.kilos_entrante) - Number(previo.kilos_saliente)
-          : 0;
-        const anterior = inventario.get(`${fechaActual}|${proveedor.id}`) || {};
-        const registro = { ...anterior, kilos_ayer: saldoHoy };
-        await planillaRepository.guardarInventario({
-          fecha: fechaActual,
-          proveedorId: proveedor.id,
-          kilosAyer: registro.kilos_ayer,
-          kilosEntrante: registro.kilos_entrante,
-          kilosSaliente: registro.kilos_saliente,
-          creadoPor: perfil?.id,
-        });
-        return [proveedor.id, registro];
-      }));
-      const copia = new Map(inventario);
-      for (const [proveedorId, registro] of guardados) copia.set(`${fechaActual}|${proveedorId}`, registro);
-      setInventario(copia);
-      setAviso({ tipo: 'ok', texto: 'Saldo de ayer aplicado como S. AYER.' });
-    } catch (err) {
-      setAviso({ tipo: 'error', texto: 'No se pudo traer el saldo de ayer: ' + (err.message || '') });
-    } finally {
-      setGuardando(false);
-    }
-  }, [inventario, perfil, proveedores]);
-
   const registrarAjusteInventario = async (evento) => {
     evento.preventDefault();
     setErrorAjusteInventario('');
@@ -841,16 +787,10 @@ export default function PlanillaSemanal() {
     exportarAPDF(columnas, filas, `Ventas ${rango}`, `Ventas_${aISO(dias[0])}`);
   };
 
-  const proveedoresConInventario = proveedores.filter((proveedor) => (
-    inventario.has(`${aISO(dias[diaIdx])}|${proveedor.id}`)
-  ));
-  const proveedoresVisiblesInventario = filtroProveedorInventario === 'todos'
-    ? proveedoresConInventario
-    : proveedoresConInventario.filter((proveedor) => String(proveedor.id) === filtroProveedorInventario);
   const filasInventario = (iso) => {
     const stockAuto = inventarioPlanta.find((fila) => fila.fecha === iso);
-    const filaAutomatica = stockAuto ? [{
-      Proveedor: 'Stock total de planta (automático)',
+    return stockAuto ? [{
+      Origen: 'Stock total de planta',
       'S. AYER': Number(stockAuto.kilos_iniciales) || 0,
       ENTRANTE: Number(stockAuto.kilos_recibidos) || 0,
       SALIENTE: Number(stockAuto.kilos_despachados) || 0,
@@ -859,31 +799,12 @@ export default function PlanillaSemanal() {
       'UNIDADES AJUSTADAS': Number(stockAuto.unidades_ajustadas) || 0,
       'UNIDADES HOY': Number(stockAuto.unidades_saldo) || 0,
     }] : [];
-    const filasManuales = proveedoresVisiblesInventario
-      .filter((proveedor) => inventario.has(`${iso}|${proveedor.id}`))
-      .map((proveedor) => {
-    const r = inventario.get(`${iso}|${proveedor.id}`) || {};
-    const ayer = Number(r.kilos_ayer || 0);
-    const entrante = Number(r.kilos_entrante || 0);
-    const saliente = Number(r.kilos_saliente || 0);
-        return {
-          Proveedor: `${proveedor.nombre} (manual)`,
-          'S. AYER': ayer,
-          ENTRANTE: entrante,
-          SALIENTE: saliente,
-          AJUSTES: 0,
-          'S. HOY': ayer + entrante - saliente,
-          'UNIDADES AJUSTADAS': '',
-          'UNIDADES HOY': '',
-        };
-      });
-    return [...filaAutomatica, ...filasManuales];
   };
   const exportarInventarioExcel = () => exportarAExcel(filasInventario(aISO(dias[diaIdx])), `Inventario_${aISO(dias[diaIdx])}`);
   const exportarInventarioPDF = () => {
     const iso = aISO(dias[diaIdx]);
     const filas = filasInventario(iso).map((fila) => [
-      fila.Proveedor,
+      fila.Origen,
       fila['S. AYER'],
       fila.ENTRANTE,
       fila.SALIENTE,
@@ -1107,20 +1028,13 @@ export default function PlanillaSemanal() {
             )}
             {seccionActiva === 'inventario' && (
               <SeccionInventario
-                proveedores={proveedores}
                 dias={dias}
                 diaIdx={diaIdx}
                 setDiaIdx={setDiaIdx}
-                inventario={inventario}
                 inventarioPlanta={inventarioPlanta}
-                compras={compras}
+                recepciones={recepcionesPlanta}
                 ajustesInventario={ajustesInventario}
-                filtroProveedor={filtroProveedorInventario}
-                onFiltroProveedor={setFiltroProveedorInventario}
-                onTraerAyer={traerSaldoAyer}
                 oscuro={darkMode}
-                onIniciar={() => abrirInicioCaptura('inventario')}
-                onEditar={editarInventario}
                 onExportarExcel={exportarInventarioExcel}
                 onExportarPDF={exportarInventarioPDF}
                 onAbrirAjuste={() => {

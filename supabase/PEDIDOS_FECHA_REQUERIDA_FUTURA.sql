@@ -16,8 +16,11 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_pedido public.pedidos;
-  v_disponible BIGINT;
 BEGIN
+  IF p_sucursal_id IS NULL THEN
+    RAISE EXCEPTION 'Selecciona una sucursal para el pedido';
+  END IF;
+
   IF NOT public.get_user_es_dueno()
      OR NOT (p_sucursal_id = ANY(public.get_user_sucursales_dueno())) THEN
     RAISE EXCEPTION 'No tienes permiso para pedir para esa sucursal';
@@ -34,14 +37,6 @@ BEGIN
   END IF;
   IF (now() AT TIME ZONE 'America/La_Paz')::TIME >= TIME '16:00' THEN
     RAISE EXCEPTION 'Los pedidos normales se pueden registrar hasta las 16:00, hora de Bolivia';
-  END IF;
-
-  SELECT d.unidades_disponibles
-  INTO v_disponible
-  FROM public.obtener_disponibilidad_pedidos_planta() d;
-
-  IF p_unidades > v_disponible THEN
-    RAISE EXCEPTION 'Solo hay % unidades disponibles en planta.', v_disponible;
   END IF;
 
   INSERT INTO public.pedidos (sucursal_id, fecha, unidades, observaciones)
