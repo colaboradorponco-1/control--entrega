@@ -108,7 +108,7 @@ export default function SeccionInventario({
             <table className="w-full min-w-[900px] text-sm">
               <thead className={cabecera}>
                 <tr>
-                  {['Saldo anterior (kg)', 'Entró (kg)', 'Entró (unidades)', 'Salió (kg)', 'Diferencia aplicada (kg)', 'Saldo calculado (kg)', 'Diferencia aplicada (unidades)', 'Total unidades'].map((titulo) => (
+                  {['Saldo anterior (kg)', 'Entró (kg)', 'Entró (unidades)', 'Salió (kg eq.)', 'Diferencia aplicada (kg)', 'Saldo estimado (kg)', 'Diferencia aplicada (unidades)', 'Total unidades'].map((titulo) => (
                     <th key={titulo} className="px-3 py-2 text-right font-semibold">{titulo}</th>
                   ))}
                 </tr>

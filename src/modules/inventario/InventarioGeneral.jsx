@@ -8,6 +8,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { authRepository } from '../../repositories/AuthRepository';
 import { supabase } from '../../config/supabaseClient';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import { stockCrudoActualSucursal } from '../../utils/inventarioSucursal';
 import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
 import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
@@ -46,6 +47,8 @@ export default function InventarioGeneral() {
   const [busqueda, setBusqueda] = useState('');
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
+  useAutoDismiss(error, setError, '');
+  useAutoDismiss(mensaje, setMensaje, '');
   const rolActual = perfil?.roles?.nombre;
   const usuarioId = usuario?.id;
   const sucursalPerfilId = perfil?.sucursal_id;

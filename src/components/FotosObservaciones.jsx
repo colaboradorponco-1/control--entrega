@@ -42,12 +42,11 @@ export default function FotosObservaciones({
     return () => { vistasRef.current.forEach((v) => URL.revokeObjectURL(v)); };
   }, []);
 
-  // El padre puede vaciar la lista desde afuera (por ejemplo al limpiar
-  // el formulario tras guardar). Si no miramos `fotos`, las miniaturas
-  // quedan pegadas aunque ya no haya fotos Selected.
+  // El padre puede vaciar la lista desde afuera al limpiar el formulario.
+  // Quitar una foto individual no debe borrar las miniaturas restantes.
   const anterior = useRef(fotos);
   useEffect(() => {
-    const seLimpioDesdeAdelante = fotos.length < anterior.current.length;
+    const seLimpioDesdeAdelante = fotos.length === 0 && anterior.current.length > 0;
     if (seLimpioDesdeAdelante) {
       setVistas((v) => {
         v.forEach((url) => URL.revokeObjectURL(url));

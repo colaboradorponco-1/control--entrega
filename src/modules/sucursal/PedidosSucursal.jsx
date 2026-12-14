@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -6,6 +7,7 @@ import { pedidosRepository } from '../../repositories/pedidosRepository';
 import { authRepository } from '../../repositories/AuthRepository';
 import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
 import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import { useConfiguracionMultas } from '../../hooks/useConfiguracionMultas';
 import { evidenciasRepository } from '../../repositories/evidenciasRepository';
 import { supabase } from '../../config/supabaseClient';
@@ -17,8 +19,8 @@ import {
   Search, Download, TrendingUp
 } from 'lucide-react';
 import FotosObservaciones, { MAXIMO_FOTOS_OBSERVACIONES } from '../../components/FotosObservaciones';
+import FormularioRecepcion from '../../components/FormularioRecepcion';
 import ModalConfirmar from '../../components/ModalConfirmar';
-import EntregasDirectas from './EntregasDirectas';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
 import Skeleton from '../../components/Skeleton';
 import { obtenerEstimacionPedido } from '../../utils/estimacionPedido';
@@ -82,7 +84,7 @@ const FILTROS_ACTIVOS = [
   { id: 'en_camino', label: 'En camino', estados: ['RECOGIDO'] },
   { id: 'por_recibir', label: 'Por recibir', estados: ['APROBADO', 'EN_PREPARACION', 'LISTO'] },
 ];
-const VISTAS_DESDE_PANEL = new Set(['pedidos', 'historial', 'entregas', 'inventario', 'ventas']);
+const VISTAS_DESDE_PANEL = new Set(['pedidos', 'historial', 'inventario', 'ventas']);
 
 export default function PedidosSucursal() {
   const { perfil } = useAuth();
@@ -111,6 +113,8 @@ export default function PedidosSucursal() {
   const [motivoAccion, setMotivoAccion] = useState('');
   const [procesandoAccion, setProcesandoAccion] = useState(false);
   const [errorAccion, setErrorAccion] = useState('');
+  useAutoDismiss(mensaje, setMensaje);
+  useAutoDismiss(errorAccion, setErrorAccion, '');
   const [mostrarEmergencia, setMostrarEmergencia] = useState(false);
   const [enviandoEmergencia, setEnviandoEmergencia] = useState(false);
   const [aceptaMultaEmergencia, setAceptaMultaEmergencia] = useState(false);
@@ -138,7 +142,26 @@ export default function PedidosSucursal() {
   } = useConfiguracionMultas();
 
   const [viendoEvidencia, setViendoEvidencia] = useState(null);
+  const [pedidoRecepcionExterna, setPedidoRecepcionExterna] = useState(null);
+  const [formRecepcionExterna, setFormRecepcionExterna] = useState({
+    unidades_recibidas: '',
+    recibido_por: '',
+    observaciones: '',
+  });
+  const [fotoRecepcionExterna, setFotoRecepcionExterna] = useState(null);
+  const [firmaRecepcionExterna, setFirmaRecepcionExterna] = useState(null);
+  const [fotosExtraRecepcionExterna, setFotosExtraRecepcionExterna] = useState([]);
+  const [enviandoRecepcionExterna, setEnviandoRecepcionExterna] = useState(false);
   const cargaEnCurso = useRef(false);
+
+  useEffect(() => {
+    if (!pedidoRecepcionExterna || enviandoRecepcionExterna) return undefined;
+    const cerrarConEscape = (evento) => {
+      if (evento.key === 'Escape') setPedidoRecepcionExterna(null);
+    };
+    window.addEventListener('keydown', cerrarConEscape);
+    return () => window.removeEventListener('keydown', cerrarConEscape);
+  }, [pedidoRecepcionExterna, enviandoRecepcionExterna]);
 
   const card = darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-gray-200';
   const input = darkMode
@@ -264,13 +287,6 @@ export default function PedidosSucursal() {
     }, 20000);
     return () => window.clearInterval(intervalo);
   }, [actualizacionEnVivo, cargar]);
-
-  // Los errores quedan visibles hasta que el usuario los cierre.
-  useEffect(() => {
-    if (!mensaje || mensaje.tipo === 'error') return undefined;
-    const t = setTimeout(() => setMensaje(null), 6000);
-    return () => clearTimeout(t);
-  }, [mensaje]);
 
   const activos = useMemo(
     () => pedidos.filter((p) => !ESTADOS_FINALIZADOS.includes(p.estado)),
@@ -554,6 +570,69 @@ export default function PedidosSucursal() {
       setMensaje({ tipo: 'error', texto: err.message || 'No se pudo cancelar el pedido de emergencia' });
     } finally {
       setCancelandoEmergencia(null);
+    }
+  };
+
+  const abrirRecepcionExterna = (pedido) => {
+    setPedidoRecepcionExterna(pedido);
+    setFormRecepcionExterna({
+      unidades_recibidas: String(pedido.unidades),
+      recibido_por: perfil?.nombre_completo || '',
+      observaciones: '',
+    });
+    setFotoRecepcionExterna(null);
+    setFirmaRecepcionExterna(null);
+    setFotosExtraRecepcionExterna([]);
+  };
+
+  const confirmarRecepcionExterna = async (evento) => {
+    evento.preventDefault();
+    const pedido = pedidoRecepcionExterna;
+    if (!pedido || pedido.estado !== 'RECOGIDO' || !pedido.despacho_externo) {
+      setMensaje({ tipo: 'error', texto: 'Solo puedes recibir un pedido externo que esté en camino.' });
+      return;
+    }
+
+    const unidades = Number(formRecepcionExterna.unidades_recibidas);
+    if (!Number.isInteger(unidades) || unidades < 0 || unidades > pedido.unidades) {
+      setMensaje({ tipo: 'error', texto: `Ingresa entre 0 y ${pedido.unidades} unidades recibidas.` });
+      return;
+    }
+    if (!formRecepcionExterna.recibido_por.trim()) {
+      setMensaje({ tipo: 'error', texto: 'Escribe quién recibió el pedido en la sucursal.' });
+      return;
+    }
+    if (!fotoRecepcionExterna || !firmaRecepcionExterna) {
+      setMensaje({ tipo: 'error', texto: 'Adjunta la foto y la firma de la recepción.' });
+      return;
+    }
+    if (unidades < pedido.unidades && !formRecepcionExterna.observaciones.trim()) {
+      setMensaje({ tipo: 'error', texto: 'Describe en observaciones las unidades faltantes.' });
+      return;
+    }
+
+    try {
+      setEnviandoRecepcionExterna(true);
+      await pedidosRepository.confirmarRecepcion(pedido.id, {
+        unidades_recibidas: unidades,
+        recibido_por: formRecepcionExterna.recibido_por,
+        observaciones: formRecepcionExterna.observaciones,
+        fotosExtra: fotosExtraRecepcionExterna,
+        foto: fotoRecepcionExterna,
+        firma: evidenciasRepository.dataUrlABlob(firmaRecepcionExterna),
+      });
+      setPedidoRecepcionExterna(null);
+      setMensaje({
+        tipo: unidades < pedido.unidades ? 'aviso' : 'exito',
+        texto: unidades < pedido.unidades
+          ? `Recepción externa del pedido #${pedido.id} registrada con faltantes.`
+          : `Recepción externa del pedido #${pedido.id} registrada.`,
+      });
+      await cargar({ silencioso: true });
+    } catch (error) {
+      setMensaje({ tipo: 'error', texto: error.message || 'No se pudo registrar la recepción externa.' });
+    } finally {
+      setEnviandoRecepcionExterna(false);
     }
   };
 
@@ -1137,6 +1216,38 @@ export default function PedidosSucursal() {
 
             {renderReporteEntrega(p, recepcion, reporte)}
 
+            {p.despacho_externo && (
+              <div className={`mt-3 rounded-xl border p-3 ${
+                darkMode
+                  ? 'border-orange-500/25 bg-orange-500/10'
+                  : 'border-orange-200 bg-orange-50'
+              }`}>
+                <p className="text-[10px] font-black uppercase tracking-wider text-orange-500">
+                  Transporte externo
+                </p>
+                <p className={`mt-1 text-xs ${normal}`}>
+                  {p.despacho_externo.transportista_nombre}
+                  {' · Carnet '}
+                  {p.despacho_externo.transportista_documento}
+                  {' · Placa '}
+                  {p.despacho_externo.transportista_placa}
+                </p>
+              </div>
+            )}
+
+            {esSucursal && p.estado === 'RECOGIDO' && p.despacho_externo && !recepcion && (
+              <div className="mt-3">
+                <button
+                  type="button"
+                  onClick={() => abrirRecepcionExterna(p)}
+                  disabled={enviandoRecepcionExterna}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-600 disabled:opacity-60"
+                >
+                  <Truck size={15} /> Confirmar recepción externa
+                </button>
+              </div>
+            )}
+
             {p.estado === 'PENDIENTE' && esAdmin && (
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 <button
@@ -1442,8 +1553,6 @@ export default function PedidosSucursal() {
                 <h1 className={`text-base md:text-xl font-black tracking-tight truncate ${strong}`}>
                   {vista === 'historial'
                     ? 'Historial de pedidos'
-                    : vista === 'entregas'
-                      ? 'Entregas sin pedido'
                     : vista === 'inventario'
                       ? 'Inventario diario'
                     : esVistaAdmin
@@ -1558,15 +1667,6 @@ export default function PedidosSucursal() {
                       : reglaHorarioEmergencia?.tardio
                         ? 'Pedido de emergencia con multa'
                         : 'Pedido de emergencia'}
-              </button>
-            )}
-            {esSucursal && (
-              <button
-                type="button"
-                onClick={() => setVista('entregas')}
-                className={tabClase(vista === 'entregas')}
-              >
-                <Store size={15} /> Entregas sin pedido
               </button>
             )}
             {esSucursal && (
@@ -1789,8 +1889,6 @@ export default function PedidosSucursal() {
               </div>
             )}
           </section>
-        ) : vista === 'entregas' && esSucursal ? (
-          <EntregasDirectas />
         ) : vista === 'inventario' && esSucursal ? (
           <InventarioDiarioSucursal
             sucursalId={perfil?.sucursal_id}
@@ -2398,6 +2496,58 @@ export default function PedidosSucursal() {
             Cerrar
           </button>
         </div>
+      )}
+
+      {pedidoRecepcionExterna && createPortal(
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-black/70 p-3 backdrop-blur-sm"
+          onMouseDown={(evento) => {
+            if (evento.target === evento.currentTarget && !enviandoRecepcionExterna) {
+              setPedidoRecepcionExterna(null);
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-recepcion-pedido"
+            className={`max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl shadow-2xl ${card}`}
+          >
+            <FormularioRecepcion
+              pedido={pedidoRecepcionExterna}
+              form={formRecepcionExterna}
+              onForm={setFormRecepcionExterna}
+              onFoto={setFotoRecepcionExterna}
+              onFirma={setFirmaRecepcionExterna}
+              fotosExtra={fotosExtraRecepcionExterna}
+              onFotosExtra={setFotosExtraRecepcionExterna}
+              onSubmit={confirmarRecepcionExterna}
+              onCancel={() => {
+                if (!enviandoRecepcionExterna) setPedidoRecepcionExterna(null);
+              }}
+              onError={(texto) => setMensaje({ tipo: 'error', texto })}
+              enviando={enviandoRecepcionExterna}
+              hayFaltantes={
+                Boolean(formRecepcionExterna.unidades_recibidas)
+                && Number(formRecepcionExterna.unidades_recibidas) < pedidoRecepcionExterna.unidades
+              }
+              excede={Number(formRecepcionExterna.unidades_recibidas) > pedidoRecepcionExterna.unidades}
+              faltaObservacion={
+                Number(formRecepcionExterna.unidades_recibidas) < pedidoRecepcionExterna.unidades
+                && !formRecepcionExterna.observaciones.trim()
+              }
+              theme={{
+                input,
+                label,
+                muted,
+                strong,
+                bordeInput,
+                hoja: darkMode ? 'bg-slate-950 border-slate-700' : 'bg-white border-gray-200',
+              }}
+            />
+          </section>
+        </div>,
+        document.body
       )}
     </div>
   );

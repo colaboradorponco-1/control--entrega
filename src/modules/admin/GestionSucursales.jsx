@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { sucursalesRepository } from '../../repositories/sucursalesRepository';
 import { authRepository } from '../../repositories/AuthRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import MapaUbicacion from '../../components/MapaUbicacion';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import {
@@ -31,6 +32,7 @@ export default function GestionSucursales() {
   const [busqueda, setBusqueda] = useState('');
   const [filtroZona, setFiltroZona] = useState('TODAS');
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(mensaje, setMensaje);
 
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -69,12 +71,6 @@ export default function GestionSucursales() {
   useEffect(() => {
     cargarDatos();
   }, [cargarDatos]);
-
-  useEffect(() => {
-    if (!mensaje) return;
-    const t = setTimeout(() => setMensaje(null), 5000);
-    return () => clearTimeout(t);
-  }, [mensaje]);
 
   const sucursalesFiltradas = sucursales.filter((s) => {
     const coincideZona = filtroZona === 'TODAS' || s.sector === filtroZona;

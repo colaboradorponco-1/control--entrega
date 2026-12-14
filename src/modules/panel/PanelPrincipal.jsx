@@ -8,7 +8,7 @@ import InstalarAplicacion from '../../components/InstalarAplicacion';
 import EditarPerfil from '../perfil/EditarPerfil';
 import {
   AlertTriangle, ArrowRight, Bell, Boxes, Crown, FileSpreadsheet, FileText, History, LayoutDashboard,
-  DollarSign, LogOut, MapPin, Moon, PackageCheck, Route, ShieldCheck, ShoppingCart, Store, Sun, TrendingUp,
+  DollarSign, LogOut, MapPin, Moon, PackageCheck, Route, ShieldCheck, ShoppingCart, Sun, TrendingUp,
   Truck, UserCog, Users, Warehouse, ClipboardList,
 } from 'lucide-react';
 
@@ -75,7 +75,6 @@ const PANELES_POR_ROL = {
       { titulo: 'Dashboard', detalle: 'Revisa el resumen de pedidos, entregas e inventario de hoy.', ruta: '/sucursal/dashboard', icono: LayoutDashboard },
       { titulo: 'Pedidos', detalle: 'Consulta los pedidos activos y gestiona sus recepciones.', ruta: '/sucursal', icono: ShoppingCart },
       { titulo: 'Historial de pedidos', detalle: 'Busca pedidos entregados, cancelados o rechazados.', ruta: '/sucursal?vista=historial', icono: History },
-      { titulo: 'Entregas sin pedido', detalle: 'Registra y consulta entregas directas.', ruta: '/sucursal?vista=entregas', icono: Store },
       { titulo: 'Inventario diario', detalle: 'Registra y consulta el inventario de pollo crudo del día.', ruta: '/sucursal?vista=inventario', icono: Boxes },
       { titulo: 'Ventas diarias', detalle: 'Registra y consulta las ventas del día.', ruta: '/sucursal?vista=ventas', icono: TrendingUp },
       { titulo: 'Inventario general', detalle: 'Consulta el inventario de la sucursal.', ruta: '/inventarios-sucursales', icono: Boxes },

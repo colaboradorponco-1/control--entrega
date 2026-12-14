@@ -56,6 +56,26 @@ const CAMPOS_PEDIDO_SIN_EMERGENCIA = `
   )
 `;
 
+const quitarKilosDespachados = (campos) => campos.replace('  kilos_despachados,\n', '');
+
+const mensajeErrorDespachoExterno = (error) => (
+  error?.code === 'PGRST202' || /schema cache/i.test(error?.message || '')
+    ? 'La base de datos no reconoce la función actualizada. Ejecuta el SQL actualizado DESPACHO_EXTERNO_PLANTA.sql y recarga la aplicación.'
+    : error?.message || 'No se pudo registrar el retiro externo.'
+);
+
+const cargarDespachosExternos = async (pedidos) => {
+  if (!pedidos.length) return new Map();
+  const { data, error } = await supabase
+    .from('despachos_externos_pedidos')
+    .select('pedido_id, sucursal_id, transportista_nombre, transportista_documento, transportista_placa, creado_en')
+    .in('pedido_id', pedidos.map((pedido) => pedido.id));
+  if (error && !esColumnaFaltante(error.message)) {
+    throw new Error(`No se pudo cargar el transporte externo: ${error.message}`);
+  }
+  return new Map((data || []).map((despacho) => [despacho.pedido_id, despacho]));
+};
+
 export const pedidosRepository = {
   async listarParaAdministrador({ estado } = {}) {
     const campos = 'id, sucursal_id, fecha, unidades, estado, llegada_estimada_en, preparacion_estimada_hasta, observaciones, motivo_rechazo, creado_en, sucursales(nombre, sector)';
@@ -76,7 +96,12 @@ export const pedidosRepository = {
       error = resultadoAnterior.error;
     }
     if (error) throw error;
-    return data || [];
+    const pedidos = data || [];
+    const despachoExternoPorPedido = await cargarDespachosExternos(pedidos);
+    return pedidos.map((pedido) => ({
+      ...pedido,
+      despacho_externo: despachoExternoPorPedido.get(pedido.id) || null,
+    }));
   },
 
   async aprobar(pedidoId) {
@@ -106,7 +131,21 @@ export const pedidosRepository = {
       }, { onConflict: 'pedido_id' });
     if (error) throw error;
   },
-  async listar({ estados } = {}) {
+  async listar({
+    estados,
+    incluirKilosEquivalentes = true,
+    incluirDatosTransporteExterno = true,
+  } = {}) {
+    const camposPedidoCompleto = incluirKilosEquivalentes
+      ? CAMPOS_PEDIDO_COMPLETO
+      : quitarKilosDespachados(CAMPOS_PEDIDO_COMPLETO);
+    const camposPedidoSinEmergencia = incluirKilosEquivalentes
+      ? CAMPOS_PEDIDO_SIN_EMERGENCIA
+      : quitarKilosDespachados(CAMPOS_PEDIDO_SIN_EMERGENCIA);
+    const camposPedidoSinEvidencia = incluirKilosEquivalentes
+      ? CAMPOS_PEDIDO_SIN_EVIDENCIA
+      : quitarKilosDespachados(CAMPOS_PEDIDO_SIN_EVIDENCIA);
+
     const consultar = async (campos, incluirEstimaciones = true) => {
       const seleccion = incluirEstimaciones
         ? campos
@@ -121,23 +160,23 @@ export const pedidosRepository = {
     // Si la base todavia no tiene las columnas nuevas se reintenta
     // sin ellas, para que la pantalla no quede en blanco mientras se
     // corren los SQL de emergencia o reportes.
-    let { data, error } = await consultar(CAMPOS_PEDIDO_COMPLETO);
+    let { data, error } = await consultar(camposPedidoCompleto);
     if (error && esColumnaFaltante(error.message)) {
-      const sinEstimaciones = await consultar(CAMPOS_PEDIDO_COMPLETO, false);
+      const sinEstimaciones = await consultar(camposPedidoCompleto, false);
       if (!sinEstimaciones.error) {
         data = sinEstimaciones.data;
         error = null;
       }
     }
     if (error && esColumnaFaltante(error.message)) {
-      const sinEmergencia = await consultar(CAMPOS_PEDIDO_SIN_EMERGENCIA, false);
+      const sinEmergencia = await consultar(camposPedidoSinEmergencia, false);
       if (!sinEmergencia.error) {
         data = sinEmergencia.data;
         error = null;
       }
     }
     if (error && esColumnaFaltante(error.message)) {
-      const sinEvidencia = await consultar(CAMPOS_PEDIDO_SIN_EVIDENCIA, false);
+      const sinEvidencia = await consultar(camposPedidoSinEvidencia, false);
       if (!sinEvidencia.error) {
         data = sinEvidencia.data;
         error = null;
@@ -205,6 +244,10 @@ export const pedidosRepository = {
       });
     }
 
+    const despachoExternoPorPedido = incluirDatosTransporteExterno
+      ? await cargarDespachosExternos(pedidos)
+      : new Map();
+
     return pedidos.map((pedido) => ({
       ...pedido,
       pedido_recepciones: Array.isArray(pedido.pedido_recepciones)
@@ -214,7 +257,40 @@ export const pedidosRepository = {
           : [],
       historial_estado: historialPorPedido.get(pedido.id) || [],
       reporte_entrega: reportesPorPedido.get(pedido.id) || null,
+      despacho_externo: despachoExternoPorPedido.get(pedido.id) || null,
     }));
+  },
+
+  async listarIdsDespachosExternos() {
+    const { data, error } = await supabase.rpc('listar_ids_despachos_externos');
+    if (error && esColumnaFaltante(error.message)) return [];
+    if (error) throw error;
+    return (data || []).map((registro) => Number(registro.pedido_id));
+  },
+
+  async listarConflictosLlegadaDespacho(sucursalId, llegadaEstimada) {
+    const sucursalNumero = Number(sucursalId);
+    const llegadaMs = new Date(llegadaEstimada).getTime();
+    if (!Number.isSafeInteger(sucursalNumero) || sucursalNumero <= 0 || !Number.isFinite(llegadaMs)) {
+      throw new Error('No se pudo calcular la llegada estimada para revisar horarios.');
+    }
+
+    const margenMs = 15 * 60 * 1000;
+    const desde = new Date(llegadaMs - margenMs).toISOString();
+    const hasta = new Date(llegadaMs + margenMs).toISOString();
+    const { data, error } = await supabase
+      .from('pedidos')
+      .select('id, llegada_estimada_en')
+      .eq('sucursal_id', sucursalNumero)
+      .eq('estado', 'RECOGIDO')
+      .gte('llegada_estimada_en', desde)
+      .lte('llegada_estimada_en', hasta)
+      .order('llegada_estimada_en', { ascending: true });
+
+    if (error) {
+      throw new Error(`No se pudieron comprobar los horarios de llegada: ${error.message}`);
+    }
+    return data || [];
   },
 
   async listarResumenPedidosPorCompletar() {
@@ -415,8 +491,7 @@ export const pedidosRepository = {
     return data;
   },
 
-  // Registrar la salida del pollo hacia la sucursal.
-  // La salida se registra por unidades; se conserva el nombre, evidencia y ETA.
+  // El servidor calcula los kilos equivalentes; el despachador solo registra unidades.
   async despachar(pedidoId, datos) {
     const {
       unidades, transportista,
@@ -448,6 +523,143 @@ export const pedidosRepository = {
     });
 
     if (error) throw error;
+    return data;
+  },
+
+  async despacharExterno(pedidoIds, datos) {
+    if (!Array.isArray(pedidoIds) || pedidoIds.length === 0) {
+      throw new Error('Selecciona al menos un pedido listo.');
+    }
+    const {
+      sucursalId,
+      nombre,
+      documento,
+      placa,
+      fotosCarga,
+      firma,
+      tiempoEstimadoMinutos = 15,
+    } = datos;
+    if (!Number.isSafeInteger(Number(sucursalId)) || Number(sucursalId) <= 0 || !nombre?.trim()
+      || !documento?.trim() || !placa?.trim() || !firma) {
+      throw new Error('Completa los datos del transportista, la sucursal y las evidencias.');
+    }
+    if (!/^[0-9]{1,9}-(LP|CB|SC|OR|PT|TJ|CH|BE|PD)$/i.test(documento.trim())) {
+      throw new Error('El carnet debe incluir hasta 9 dígitos y la extensión de uno de los 9 departamentos.');
+    }
+    if (!/^(?:[0-9]{3}|[0-9]{4})[A-Z]{3}$/i.test(placa.trim())) {
+      throw new Error('La placa debe tener 3 o 4 números seguidos de 3 letras.');
+    }
+    if (!Array.isArray(fotosCarga) || fotosCarga.length === 0 || fotosCarga.length > 5
+      || fotosCarga.some((foto) => !foto)) {
+      throw new Error('Adjunta entre 1 y 5 fotos de la carga.');
+    }
+    if (!Number.isInteger(tiempoEstimadoMinutos)
+      || tiempoEstimadoMinutos < 1
+      || tiempoEstimadoMinutos > 1440) {
+      throw new Error('El tiempo estimado debe estar entre 1 minuto y 24 horas.');
+    }
+    const idsUnicos = new Set(pedidoIds.map(Number));
+    if (idsUnicos.size !== pedidoIds.length || pedidoIds.some((id) => !Number.isSafeInteger(Number(id)) || Number(id) <= 0)) {
+      throw new Error('La selección de pedidos no es válida.');
+    }
+
+    const subidas = await Promise.allSettled(pedidoIds.map(async (pedidoId) => {
+      const referencia = `pedido-${pedidoId}`;
+      const resultados = await Promise.allSettled([
+        ...fotosCarga.map((foto, indice) => (
+          evidenciasRepository.subir(foto, indice === 0 ? 'foto' : 'extra', referencia)
+        )),
+        evidenciasRepository.subir(firma, 'firma', referencia),
+      ]);
+      const rutas = resultados
+        .filter((resultado) => resultado.status === 'fulfilled')
+        .map((resultado) => resultado.value);
+      const fallo = resultados.find((resultado) => resultado.status === 'rejected');
+
+      if (fallo) {
+        const detalleFallo = fallo.reason instanceof Error
+          ? fallo.reason.message
+          : String(fallo.reason);
+        try {
+          await evidenciasRepository.eliminarVarias(rutas);
+        } catch (errorLimpieza) {
+          throw new Error(
+            `No se pudieron subir todas las evidencias (${detalleFallo}) ni limpiar las que sí se subieron (${errorLimpieza.message}).`,
+            { cause: errorLimpieza }
+          );
+        }
+        throw fallo.reason;
+      }
+
+      const rutasEvidencias = resultados.map((resultado) => resultado.value);
+      return {
+        pedidoId,
+        foto: rutasEvidencias[0],
+        fotosExtra: rutasEvidencias.slice(1, -1),
+        firma: rutasEvidencias[rutasEvidencias.length - 1],
+      };
+    }));
+    const evidenciasSubidas = subidas
+      .filter((resultado) => resultado.status === 'fulfilled')
+      .map((resultado) => resultado.value);
+    const rutasSubidas = evidenciasSubidas.flatMap((evidencia) => [
+      evidencia.foto,
+      ...evidencia.fotosExtra,
+      evidencia.firma,
+    ].filter(Boolean));
+    const falloSubida = subidas.find((resultado) => resultado.status === 'rejected');
+
+    const limpiarEvidencias = async () => {
+      if (rutasSubidas.length > 0) await evidenciasRepository.eliminarVarias(rutasSubidas);
+    };
+
+    if (falloSubida) {
+      try {
+        await limpiarEvidencias();
+      } catch (errorLimpieza) {
+        const detalleSubida = falloSubida.reason instanceof Error
+          ? falloSubida.reason.message
+          : String(falloSubida.reason);
+        throw new Error(
+          `No se pudieron subir todas las evidencias (${detalleSubida}) ni limpiar las que sí se subieron (${errorLimpieza.message}).`,
+          { cause: errorLimpieza }
+        );
+      }
+      throw falloSubida.reason;
+    }
+
+    let data;
+    let error;
+    try {
+      ({ data, error } = await supabase.rpc('registrar_despacho_externo', {
+        p_pedido_ids: pedidoIds.map(Number),
+        p_sucursal_id: Number(sucursalId),
+        p_transportista_nombre: nombre.trim(),
+        p_transportista_documento: documento.trim().toUpperCase(),
+        p_transportista_placa: placa.trim().toUpperCase(),
+        p_foto_urls: evidenciasSubidas.map((evidencia) => evidencia.foto),
+        p_fotos_extra_urls: evidenciasSubidas.map((evidencia) => evidencia.fotosExtra),
+        p_firma_urls: evidenciasSubidas.map((evidencia) => evidencia.firma),
+        p_tiempo_estimado_minutos: tiempoEstimadoMinutos,
+      }));
+    } catch (errorRpc) {
+      throw new Error(
+        `No se pudo confirmar el resultado del retiro externo (${mensajeErrorDespachoExterno(errorRpc)}). Verifica la lista antes de volver a intentarlo.`,
+        { cause: errorRpc }
+      );
+    }
+
+    if (error) {
+      try {
+        await limpiarEvidencias();
+      } catch (errorLimpieza) {
+        throw new Error(
+          `No se pudo registrar el retiro externo (${mensajeErrorDespachoExterno(error)}) ni limpiar las evidencias subidas (${errorLimpieza.message}).`,
+          { cause: errorLimpieza }
+        );
+      }
+      throw new Error(mensajeErrorDespachoExterno(error), { cause: error });
+    }
     return data;
   },
 

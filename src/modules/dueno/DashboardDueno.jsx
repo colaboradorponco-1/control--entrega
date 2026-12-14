@@ -5,6 +5,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { authRepository } from '../../repositories/AuthRepository';
 import { pedidosRepository } from '../../repositories/pedidosRepository';
 import { supabase } from '../../config/supabaseClient';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import { stockCrudoActualSucursal } from '../../utils/inventarioSucursal';
 
 const fechaHoyBolivia = () => {
@@ -49,6 +50,7 @@ export default function DashboardDueno() {
   const [inventarios, setInventarios] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
+  useAutoDismiss(error, setError, '');
 
   const periodo = useMemo(() => {
     if (tipoPeriodo === 'dia') return { desde: dia, hasta: dia };

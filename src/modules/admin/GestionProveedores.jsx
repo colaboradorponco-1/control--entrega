@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { proveedoresRepository } from '../../repositories/proveedoresRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import {
   ArrowLeft, CheckCircle, CircleOff, Loader2, Pencil, Plus, Search, Trash2, Truck, X,
@@ -15,6 +16,7 @@ export default function GestionProveedores() {
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(mensaje, setMensaje);
   const [modal, setModal] = useState(null);
   const [nombre, setNombre] = useState('');
   const [editandoId, setEditandoId] = useState(null);

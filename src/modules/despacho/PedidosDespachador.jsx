@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, ClipboardList, MapPin, PackageCheck, Route, Truck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import { rutasRepository } from '../../repositories/rutasRepository';
 import PedidosOperacion from '../../components/PedidosOperacion';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
@@ -15,6 +16,7 @@ export default function PedidosDespachador() {
   const { perfil } = useAuth();
   const [rutas, setRutas] = useState([]);
   const [errorRutas, setErrorRutas] = useState(null);
+  useAutoDismiss(errorRutas, setErrorRutas);
   const [sucursalSeleccionada, setSucursalSeleccionada] = useState(null);
   const [resumenPedidosPorSucursal, setResumenPedidosPorSucursal] = useState(() => new Map());
   const perfilId = perfil?.id;
@@ -185,6 +187,7 @@ export default function PedidosDespachador() {
         subtitulo="Recoge el pedido en planta y registra su entrega en la sucursal"
         color="bg-cyan-500/15 border-cyan-500/25 text-cyan-500"
         panelLateral={esDespachador ? panelRutas : null}
+        ocultarTransporteExterno
         onResumenPedidosSucursalChange={setResumenPedidosPorSucursal}
         filtroSucursal={sucursalSeleccionada}
         onLimpiarFiltroSucursal={() => setSucursalSeleccionada(null)}

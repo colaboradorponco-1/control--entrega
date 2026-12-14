@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { notificacionesRepository } from '../repositories/notificacionesRepository';
 import { evidenciasRepository } from '../repositories/evidenciasRepository';
 import { supabase } from '../config/supabaseClient';
+import { useAutoDismiss } from './useAutoDismiss';
 
 const rutasDeEvidencia = (aviso) => [
   ...(aviso.fotos_observaciones || []),
@@ -33,6 +34,7 @@ export function useAvisos({ cargarEvidencias = true } = {}) {
   const [erroresMiniatura, setErroresMiniatura] = useState({});
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
+  useAutoDismiss(error, setError, '');
   const rutasFirmadasProcesadas = useRef('');
 
   const idInstancia = useId().replace(/[^a-zA-Z0-9]/g, '');

@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
+import { DURACION_BANNER_MS, useAutoDismiss } from '../../hooks/useAutoDismiss';
 import { authRepository } from '../../repositories/AuthRepository';
 import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
 import { pedidosRepository } from '../../repositories/pedidosRepository';
@@ -82,15 +83,16 @@ export default function MisSucursalesDueno() {
   const [busqueda, setBusqueda] = useState('');
   const [error, setErrorRaw] = useState(null);
   const [mensaje, setMensajeRaw] = useState('');
+  useAutoDismiss(error, setErrorRaw);
 
   // Limpian el opuesto al setearse para que nunca convivan los dos.
   const setError = useCallback((msg) => { setErrorRaw(msg); if (msg) setMensajeRaw(''); }, []);
   const setMensaje = useCallback((msg) => { setMensajeRaw(msg); if (msg) setErrorRaw(null); }, []);
 
-  // Auto-cierre del mensaje de éxito a los 5 segundos.
+  // Auto-cierre del mensaje de éxito.
   useEffect(() => {
     if (!mensaje) return;
-    const t = setTimeout(() => setMensajeRaw(''), 5000);
+    const t = setTimeout(() => setMensajeRaw(''), DURACION_BANNER_MS);
     return () => clearTimeout(t);
   }, [mensaje]);
 

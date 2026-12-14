@@ -24,6 +24,7 @@
 import PedidosOperacion from '../../components/PedidosOperacion';
 import { PackageCheck, Flame } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import DespachoExternoPlanta from './DespachoExternoPlanta';
 
 const ACCIONES_PLANTA = [
   {
@@ -49,12 +50,15 @@ export default function PedidosPlanta() {
   const esOperadorPlanta = perfil?.roles?.nombre === 'operador_planta';
 
   return (
-    <PedidosOperacion
-      titulo="Pedidos de Sucursales"
-      subtitulo="Pedidos que la planta debe preparar"
-      color="bg-blue-500/15 border-blue-500/25 text-blue-500"
-      acciones={esOperadorPlanta ? ACCIONES_PLANTA : []}
-      mostrarResumenPedidosPorCompletar
-    />
+    <>
+      {esOperadorPlanta && <DespachoExternoPlanta />}
+      <PedidosOperacion
+        titulo="Pedidos de Sucursales"
+        subtitulo="Pedidos que la planta debe preparar"
+        color="bg-blue-500/15 border-blue-500/25 text-blue-500"
+        acciones={esOperadorPlanta ? ACCIONES_PLANTA : []}
+        mostrarResumenPedidosPorCompletar
+      />
+    </>
   );
 }

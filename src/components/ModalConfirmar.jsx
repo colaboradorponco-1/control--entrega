@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, X, Loader2 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
+import { DURACION_BANNER_MS } from '../hooks/useAutoDismiss';
 
 /**
  * Modal de confirmación reutilizable.
@@ -19,6 +20,21 @@ export default function ModalConfirmar({
   cargando = false,
 }) {
   const { darkMode } = useTheme();
+  const [mostrarError, setMostrarError] = useState(Boolean(config?.error));
+
+  useEffect(() => {
+    if (!config?.error) {
+      setMostrarError(false);
+      return undefined;
+    }
+
+    setMostrarError(true);
+    const temporizador = window.setTimeout(
+      () => setMostrarError(false),
+      DURACION_BANNER_MS
+    );
+    return () => window.clearTimeout(temporizador);
+  }, [config?.error]);
 
   // Cerrar con Escape
   useEffect(() => {
@@ -91,7 +107,7 @@ export default function ModalConfirmar({
 
         {/* Si la accion falla, el error se muestra DENTRO del modal:
             si queda atras, el usuario ve que no pasa nada. */}
-        {error && (
+        {error && mostrarError && (
           <p
             role="alert"
             className="mb-5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-500"

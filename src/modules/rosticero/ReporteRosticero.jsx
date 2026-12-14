@@ -7,6 +7,7 @@ import { authRepository } from '../../repositories/AuthRepository';
 import { evidenciasRepository } from '../../repositories/evidenciasRepository';
 import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
 import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import FirmaCanvas from '../../components/FirmaCanvas';
 import {
   ArrowLeft, LogOut, Sun, Moon, Loader2, Plus, X,
@@ -57,6 +58,8 @@ export default function ReporteRosticero() {
   const [reporteEnEdicion, setReporteEnEdicion] = useState(null);
   const [error, setError] = useState(null);
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(error, setError);
+  useAutoDismiss(mensaje, setMensaje);
   const [verArchivadosPersonales, setVerArchivadosPersonales] = useState(false);
   const [procesandoId, setProcesandoId] = useState(null);
   const [historialAbierto, setHistorialAbierto] = useState(null);

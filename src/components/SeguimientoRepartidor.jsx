@@ -3,6 +3,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { AlertCircle, Clock3, MapPin, Truck } from 'lucide-react';
 import { supabase } from '../config/supabaseClient';
+import { useAutoDismiss } from '../hooks/useAutoDismiss';
 import {
   animarMarcador,
   distanciaMetros,
@@ -44,6 +45,8 @@ export default function SeguimientoRepartidor({ pedido, darkMode, sinMapa = fals
   const [error, setError] = useState('');
   const [ruta, setRuta] = useState(null);
   const [errorRuta, setErrorRuta] = useState('');
+  useAutoDismiss(error, setError, '');
+  useAutoDismiss(errorRuta, setErrorRuta, '');
   const [cargandoRuta, setCargandoRuta] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());
   const pedidoId = pedido.id;

@@ -1,4 +1,4 @@
-import { User, FileCheck2, Loader2 } from 'lucide-react';
+import { User, FileCheck2, Loader2, X } from 'lucide-react';
 import FirmaCanvas from './FirmaCanvas';
 import SelectorFoto from './SelectorFoto';
 import FotosObservaciones from './FotosObservaciones';
@@ -54,9 +54,11 @@ export default function FormularioRecepcion({
           type="button"
           onClick={onCancel}
           disabled={enviando}
-          className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold ${input}`}
+          aria-label="Cerrar formulario de recepción"
+          title="Cerrar"
+          className={`shrink-0 rounded-lg border p-2 transition hover:bg-slate-500/10 disabled:opacity-50 ${input}`}
         >
-          Cerrar
+          <X size={15} />
         </button>
       </div>
 

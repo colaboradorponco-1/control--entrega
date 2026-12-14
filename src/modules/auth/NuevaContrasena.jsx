@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { supabase } from '../../config/supabaseClient';
 import { authRepository } from '../../repositories/AuthRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import {
   MENSAJE_POLITICA_PASSWORD,
   PASSWORD_MINIMO,
@@ -16,6 +17,7 @@ export default function NuevaContrasena() {
   const [repetir, setRepetir] = useState('');
   const [verPassword, setVerPassword] = useState(false);
   const [error, setError] = useState(null);
+  useAutoDismiss(error, setError);
   const [listo, setListo] = useState(false);
   const [cargando, setCargando] = useState(false);
   const [verificando, setVerificando] = useState(true);

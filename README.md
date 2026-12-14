@@ -6,8 +6,11 @@ Aplicación React + Vite + Supabase para gestionar pedidos de pollo, despacho, r
 
 1. Instala dependencias con `npm install`.
 2. Instala las dependencias de la API con `npm --prefix server install`.
-3. Copia `.env.example` como `.env.development.local` y configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` de Supabase local.
-4. Ejecuta `npm run dev:full` para iniciar Vite y Express juntos.
+3. Inicia la base aislada con `npm run db:local:start` y aplica su esquema con `npm run db:local:reset`. Este reset afecta únicamente la base local `pruebas-local` y elimina sus datos de prueba.
+4. Copia `.env.example` como `.env.development.local` y configura `VITE_SUPABASE_URL=http://127.0.0.1:55321` y la clave `anon` que muestra `npx --yes supabase@3.5.0 --workdir pruebas-local status`.
+5. Ejecuta `npm run dev` para iniciar Vite y Express juntos automaticamente. La app y la API locales rechazan conexiones a Supabase remoto.
+
+La base de pruebas `pruebas-local` usa puertos distintos de la instancia local anterior. Su esquema inicial se exportó desde producción en modo solo lectura; no contiene pedidos, usuarios ni otros datos de producción. No conectes esta base local a producción ni ejecutes `db push` contra el proyecto alojado.
 
 En desarrollo, Express valida la sesión Supabase del usuario y no guarda una clave `service_role`. En producción, la confirmación de devoluciones usa la Edge Function `confirmar-devolucion`, que también verifica la sesión y los permisos del usuario. Ambos servicios ejecutan el mismo cálculo compartido. El endpoint requiere las migraciones SQL de Fase 1, Fase 2 y Fase 3.
 
@@ -28,22 +31,24 @@ Comprobaciones disponibles:
 
 ## Docker
 
-1. Copia `.env.example` como `.env` y configura las variables de Supabase.
-2. Construye y ejecuta el contenedor:
+Docker Compose también está configurado para la base local de pruebas, nunca para producción. Primero inicia la base con `npm run db:local:start` y configura `.env.development.local` como en **Desarrollo**.
 
-   ```bash
-   docker compose up -d --build
-   ```
+Construye y ejecuta los contenedores locales pasando explícitamente el archivo de pruebas:
+
+```bash
+docker compose --env-file .env.development.local up -d --build
+```
 
 3. Abre la aplicación en `http://localhost:8080`.
+4. Detén solo la aplicación con `docker compose down`; para detener la base local usa `npm run db:local:stop`.
 
 Para cambiar el puerto publicado:
 
 ```bash
-APP_PORT=5173 docker compose up -d --build
+docker compose --env-file .env.development.local up -d --build
 ```
 
-Las variables `VITE_*` se incorporan durante la compilación de Vite. Después de modificarlas, reconstruye la imagen con `docker compose up -d --build`.
+La URL de Supabase del contenedor está fijada al endpoint local; aunque `.env` contenga credenciales de producción, la app local no las usará para conectarse allí. Las variables `VITE_*` se incorporan durante la compilación; después de modificarlas, reconstruye con el mismo comando `--env-file`.
 
 ## Flujos de sucursal y dueño
 
@@ -61,6 +66,8 @@ Las variables `VITE_*` se incorporan durante la compilación de Vite. Después d
 
 Los archivos SQL de `supabase/` se ejecutan manualmente en el SQL Editor de Supabase; la aplicación no los aplica automáticamente.
 
+Para ver y registrar pagos de recargos y multas, aplica primero `supabase/PEDIDOS_MULTAS_FUERA_HORARIO.sql`, luego `supabase/PAGOS_MULTAS_PEDIDOS_Y_REVISIONES.sql`, después `supabase/PAGOS_MULTAS_REVISION_AREAS_AFECTADAS.sql` y finalmente `supabase/PAGOS_MULTAS_PEDIDOS_DETALLE_DUENO.sql`. Las migraciones posteriores agregan el filtro de dueño y las áreas afectadas de las revisiones, además del desglose de pedidos y sus minutos de retraso. Si las dos primeras ya están aplicadas, no las repitas.
+
 Para habilitar Gestión de Devoluciones en el historial de ingresos, ejecuta primero `supabase/RECEPCION_PLANTA_DETALLE_POR_LOTE.sql` si aún no está aplicado y luego `supabase/RECEPCION_PLANTA_DEVOLUCIONES.sql`. La segunda migración crea el cierre de devolución relacionado con cada recibo y su función de validación; no modifica los kilos, unidades ni inventario originales.
 
 Para consolidar el peso y monto final, también se requiere `supabase/RECEPCION_PLANTA_PESO_NETO_FINAL.sql`. La Fase 3 conserva los valores originales, calcula `Peso Neto Final = Peso Neto 1 - Peso Neto 2` y actualiza inventario con el peso y unidades finales. La pestaña de ventas sigue separada. Si estas migraciones ya se ejecutaron en producción, no las vuelvas a ejecutar; el workflow no inserta ni copia registros de prueba.
@@ -73,6 +80,10 @@ Para habilitar las estimaciones de preparación y llegada, ejecuta `supabase/EST
 
 Para habilitar el archivado individual de ingresos de planta, ejecuta `supabase/RECEPCIONES_PLANTA_ARCHIVAR.sql`. El administrador y el superadministrador pueden consultar los recibos archivados; el operador de planta y el superadministrador pueden archivarlos o restaurarlos. Esto solo los organiza en el historial y no modifica las recepciones ni el inventario.
 
+El total a pagar por una recepción se calcula como `Peso Neto 1 × precio por kilo`, descontando 2 kg por caja; no se usa el peso bruto. `RECEPCION_PLANTA_DETALLE_POR_LOTE.sql` ya crea esta fórmula para instalaciones nuevas. Si el detalle por lote ya está instalado con la fórmula anterior basada en peso bruto, ejecuta una sola vez `RECEPCION_PLANTA_PAGO_NETO.sql` para actualizarla y recalcular los montos existentes; no vuelvas a ejecutar la migración de detalle para ese propósito.
+
+Para habilitar la edición de ingresos de planta, asegúrate de tener aplicados `supabase/GESTION_PROVEEDORES.sql`, `supabase/RECEPCION_PLANTA_DETALLE_POR_LOTE.sql` y `supabase/RECEPCION_PLANTA_DEVOLUCIONES.sql`, además de `supabase/RECEPCION_PLANTA_PAGO_NETO.sql` cuando corresponda actualizar la fórmula existente. También deben estar aplicados `supabase/PLANILLA_COMPRAS_MANUAL.sql`, `supabase/PLANILLAS_CIERRE.sql` y `supabase/PLANILLAS_COMPRAS_ARCHIVAR.sql`; después ejecuta `supabase/RECEPCION_PLANTA_EDITAR.sql`. El operador de planta, administración y superadministración podrán corregir proveedor, recibo, cantidades por lote, precio y observaciones. Las fotos y firmas se conservan; no se permite editar ingresos con devolución confirmada ni de semanas cerradas o archivadas. La actualización recalcula el inventario y monto mediante los triggers existentes. Ejecuta el SQL manualmente en Supabase.
+
 Para guardar la firma dibujada e imprimir reportes de Rosticero, asegúrate de tener creado el bucket con `supabase/STORAGE_VIDEOS.sql` y ejecuta `supabase/FIRMA_ROSTICERO.sql`. La firma se guarda como PNG en el bucket `revisiones-videos`; el administrador y el superadministrador pueden consultar reportes activos y archivados, pero no archivarlos, restaurarlos ni eliminarlos.
 
 Para habilitar los cambios de metas e inventario, sobre una base que ya tenga instalados los flujos de pedidos e inventario de planta:
@@ -81,10 +92,12 @@ Para habilitar los cambios de metas e inventario, sobre una base que ya tenga in
 2. Ejecuta `supabase/METAS_SUCURSAL.sql` para crear o actualizar las metas mensuales.
 3. Asegúrate de tener aplicados `supabase/PLANILLAS_AUTOMATICAS_MANUALES.sql`, `supabase/INVENTARIO_PREPARACION_PEDIDOS.sql` y `supabase/DISPONIBILIDAD_PLANTA_DUENO.sql`.
 4. Ejecuta `supabase/INVENTARIO_DIARIO_SUCURSALES.sql` después de esas migraciones para activar las planillas diarias de pollo crudo, ingresos manuales auditables, recepción automática y ajustes de cierre.
-5. Ejecuta `supabase/COORDINAR_DISPONIBILIDAD_PEDIDOS.sql` después de `INVENTARIO_DIARIO_SUCURSALES.sql`. Ambos definen la función de disponibilidad; este último paso conserva el acceso de sucursal y valida en el servidor los pedidos normales y de emergencia. Si vuelves a ejecutar `INVENTARIO_DIARIO_SUCURSALES.sql`, vuelve a ejecutar después `COORDINAR_DISPONIBILIDAD_PEDIDOS.sql`. Para exigir que los pedidos normales sean para mañana o una fecha posterior, ejecuta también `supabase/PEDIDOS_FECHA_REQUERIDA_FUTURA.sql`.
+5. Ejecuta `supabase/COORDINAR_DISPONIBILIDAD_PEDIDOS.sql` después de `INVENTARIO_DIARIO_SUCURSALES.sql`. Ambos definen la función de disponibilidad; este último paso conserva el acceso de sucursal y valida en el servidor los pedidos normales y de emergencia. Si vuelves a ejecutar `INVENTARIO_DIARIO_SUCURSALES.sql`, vuelve a ejecutar después `COORDINAR_DISPONIBILIDAD_PEDIDOS.sql`. Para mantener los pedidos normales sin bloqueo por stock y ocultar la disponibilidad de planta a los dueños, ejecuta `supabase/PEDIDOS_SIN_BLOQUEO_POR_STOCK_CLIENTE.sql`. Después ejecuta `supabase/PEDIDOS_FECHA_REQUERIDA_FUTURA.sql` para exigir una fecha requerida desde mañana.
 6. Ejecuta `supabase/INVENTARIO_GUARDAR_BORRADOR.sql` para que la sucursal pueda guardar una planilla con el conteo todavía vacío, sin ajustar el stock.
 7. Ejecuta `supabase/CORREGIR_CONTINUIDAD_INVENTARIO_SUCURSAL.sql` después de las migraciones de inventario y de ingresos automáticos. Esta migración hace que el saldo inicial use el último inventario cerrado y requiere cerrar los inventarios anteriores pendientes antes de iniciar uno nuevo.
 8. Como último paso, ejecuta `supabase/VALIDAR_DESPACHO_PEDIDO.sql`, después de los SQL que crean o actualizan el despacho. Valida que un despacho vinculado a un pedido no exceda las unidades solicitadas y que no se registre un segundo despacho cuando el pedido ya salió.
+
+El inventario operativo de planta usa un único saldo global. El proveedor queda registrado en el recibo de ingreso para trazabilidad, pero no divide el stock de planta ni determina su disponibilidad.
 
 Si el inventario diario ya está instalado, ejecuta `supabase/INVENTARIO_GUARDAR_BORRADOR.sql` si aún no está aplicado y luego `supabase/CORREGIR_CONTINUIDAD_INVENTARIO_SUCURSAL.sql` para corregir la continuidad entre cierres y días nuevos.
 

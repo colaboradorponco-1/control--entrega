@@ -9,6 +9,7 @@ import { authRepository } from '../../repositories/AuthRepository';
 import { pedidosRepository } from '../../repositories/pedidosRepository';
 import { supabase } from '../../config/supabaseClient';
 import { stockCrudoActualSucursal } from '../../utils/inventarioSucursal';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import {
   calcularResumenPedidosSucursal,
   HORAS_REPORTE_ENTREGA,
@@ -35,6 +36,8 @@ export default function DashboardSucursal() {
   const [actualizacionEnVivo, setActualizacionEnVivo] = useState(false);
   const [errorPedidos, setErrorPedidos] = useState('');
   const [errorInventario, setErrorInventario] = useState('');
+  useAutoDismiss(errorPedidos, setErrorPedidos, '');
+  useAutoDismiss(errorInventario, setErrorInventario, '');
   const [ahora, setAhora] = useState(() => Date.now());
   const cargaEnCurso = useRef(false);
 

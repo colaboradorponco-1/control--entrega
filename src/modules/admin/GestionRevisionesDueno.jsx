@@ -5,6 +5,7 @@ import { supabase } from '../../config/supabaseClient';
 import { authRepository } from '../../repositories/AuthRepository';
 import { duenosRepository } from '../../repositories/duenosRepository';
 import { multasRepository } from '../../repositories/multasRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import CobroMultasPendientes from '../../components/CobroMultasPendientes';
 import {
   ArrowLeft, LogOut, Sun, Moon, Loader2, Plus, X, FileText,
@@ -38,6 +39,8 @@ export default function GestionRevisionesDueno() {
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState(null);
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(error, setError);
+  useAutoDismiss(mensaje, setMensaje);
   const [periodo, setPeriodo] = useState(rangoUltimos30Dias);
   const [busqueda, setBusqueda] = useState('');
   const [busquedaAplicada, setBusquedaAplicada] = useState('');

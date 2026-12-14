@@ -7,13 +7,14 @@ import { evidenciasRepository } from '../../repositories/evidenciasRepository';
 import { authRepository } from '../../repositories/AuthRepository';
 import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
 import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import FirmaCanvas from '../../components/FirmaCanvas';
 import FotosObservaciones from '../../components/FotosObservaciones';
 import { exportarAExcel, exportarAPDF } from '../../utils/exportUtils';
 import {
   Archive, ArchiveRestore, ArrowLeft, CalendarDays, CheckCircle, ChevronLeft, ChevronRight, Download,
   AlertCircle, DollarSign, FileText, LogOut, Moon, PackagePlus,
-  FolderOpen, Printer, RotateCcw, Search, ShoppingCart, Sun, User, X,
+  FolderOpen, Pencil, Printer, RotateCcw, Search, ShoppingCart, Sun, User, X,
 } from 'lucide-react';
 
 const fechaLocal = () => {
@@ -79,6 +80,9 @@ export default function RecepcionPollo() {
   const { darkMode, toggleTheme } = useTheme();
   const rol = perfil?.roles?.nombre;
   const puedeRegistrar = rol === 'operador_planta';
+  const puedeEditarRecepciones = [
+    'operador_planta', 'administrador', 'superadministrador', 'superadmin',
+  ].includes(rol);
   const puedeGestionarDevoluciones = [
     'operador_planta', 'administrador', 'superadministrador', 'superadmin',
   ].includes(rol);
@@ -88,6 +92,12 @@ export default function RecepcionPollo() {
   const [cargandoHistorial, setCargandoHistorial] = useState(true);
   const [procesandoArchivoId, setProcesandoArchivoId] = useState(null);
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(mensaje, setMensaje);
+  const [ingresoEnEdicion, setIngresoEnEdicion] = useState(null);
+  const [formEdicionIngreso, setFormEdicionIngreso] = useState(null);
+  const [guardandoEdicionId, setGuardandoEdicionId] = useState(null);
+  const [errorEdicion, setErrorEdicion] = useState('');
+  useAutoDismiss(errorEdicion, setErrorEdicion, '');
   const [fechaDesde, setFechaDesde] = useState(fechaLocal);
   const [fechaHasta, setFechaHasta] = useState(fechaLocal);
   const [busqueda, setBusqueda] = useState('');
@@ -191,7 +201,9 @@ export default function RecepcionPollo() {
     try {
       setCargandoHistorial(true);
       const [listProveedores, resultadoHistorial] = await Promise.all([
-        puedeRegistrar ? recepcionRepository.obtenerProveedores() : Promise.resolve([]),
+        puedeEditarRecepciones
+          ? recepcionRepository.obtenerProveedores({ soloActivos: false })
+          : Promise.resolve([]),
         recepcionRepository.obtenerHistorialRecepciones({
           desde: fechaDesde,
           hasta: fechaHasta,
@@ -207,7 +219,7 @@ export default function RecepcionPollo() {
     } finally {
       setCargandoHistorial(false);
     }
-  }, [archivoPersonal.ids, fechaDesde, fechaHasta, verArchivadasPersonales, puedeRegistrar]);
+  }, [archivoPersonal.ids, fechaDesde, fechaHasta, verArchivadasPersonales, puedeEditarRecepciones]);
 
   useEffect(() => {
     cargarDatos();
@@ -226,12 +238,6 @@ export default function RecepcionPollo() {
   }, [buscarDesdeAviso]);
 
   useEffect(() => {
-    if (mensaje?.tipo !== 'exito') return undefined;
-    const t = setTimeout(() => setMensaje(null), mensaje.duracionMs || 5000);
-    return () => clearTimeout(t);
-  }, [mensaje]);
-
-  useEffect(() => {
     if (!galeriaAbierta) return undefined;
     const overflowAnterior = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -241,11 +247,10 @@ export default function RecepcionPollo() {
   }, [galeriaAbierta]);
 
   const total = useMemo(() => {
-    const k = Number(kilos);
     const p = Number(precioPorKilo);
-    if (!Number.isFinite(k) || k <= 0 || !Number.isFinite(p) || p <= 0) return null;
-    return (k * p).toFixed(2);
-  }, [kilos, precioPorKilo]);
+    if (!Number.isFinite(pesoNeto1) || pesoNeto1 <= 0 || !Number.isFinite(p) || p <= 0) return null;
+    return (pesoNeto1 * p).toFixed(2);
+  }, [pesoNeto1, precioPorKilo]);
 
   const historialFiltrado = useMemo(() => {
     const termino = busqueda.trim().toLocaleLowerCase('es-BO');
@@ -298,6 +303,119 @@ export default function RecepcionPollo() {
     setDetalleLotes((actuales) => actuales.map((lote, actual) => (
       actual === indice ? { ...lote, [campo]: valor } : lote
     )));
+  };
+
+  const abrirEdicionIngreso = (row) => {
+    if (!puedeEditarRecepciones || verArchivadasPersonales) return;
+    if (obtenerDevolucion(row)) {
+      setMensaje({ tipo: 'error', texto: 'No se puede editar un ingreso con devolución confirmada.' });
+      return;
+    }
+    if (!Array.isArray(row.detalle_lotes) || row.detalle_lotes.length === 0) {
+      setMensaje({ tipo: 'error', texto: 'Este ingreso no tiene el desglose por lote necesario para editarlo.' });
+      return;
+    }
+
+    setErrorEdicion('');
+    setIngresoEnEdicion(row);
+    setFormEdicionIngreso({
+      proveedor_id: row.proveedor_id == null ? '' : String(row.proveedor_id),
+      numero_recibo: row.numero_recibo || '',
+      precio_por_kilo: String(row.precio_por_kilo ?? ''),
+      observaciones: row.observaciones || '',
+      detalle_lotes: row.detalle_lotes.map((lote, indice) => ({
+        id: `${row.id}-${indice}`,
+        cajas: String(lote.cajas ?? ''),
+        unidades: String(lote.unidades ?? ''),
+        kilos: String(lote.kilos ?? ''),
+      })),
+    });
+  };
+
+  const cerrarEdicionIngreso = () => {
+    if (guardandoEdicionId != null) return;
+    setIngresoEnEdicion(null);
+    setFormEdicionIngreso(null);
+    setErrorEdicion('');
+  };
+
+  const cambiarLoteEdicion = (indice, campo, valor) => {
+    setFormEdicionIngreso((actual) => ({
+      ...actual,
+      detalle_lotes: actual.detalle_lotes.map((lote, actualIndice) => (
+        actualIndice === indice ? { ...lote, [campo]: valor } : lote
+      )),
+    }));
+  };
+
+  const guardarEdicionIngreso = async (evento) => {
+    evento.preventDefault();
+    if (!ingresoEnEdicion || !formEdicionIngreso) return;
+    if (obtenerDevolucion(ingresoEnEdicion)) {
+      setErrorEdicion('No se puede editar un ingreso con devolución confirmada.');
+      return;
+    }
+    if (!formEdicionIngreso.numero_recibo.trim()) {
+      setErrorEdicion('Escribe el número de recibo.');
+      return;
+    }
+    if (!formEdicionIngreso.proveedor_id) {
+      setErrorEdicion('Selecciona un proveedor.');
+      return;
+    }
+    const proveedor = proveedores.find(
+      (item) => String(item.id) === formEdicionIngreso.proveedor_id
+    );
+    if (!proveedor) {
+      setErrorEdicion('El proveedor seleccionado ya no existe.');
+      return;
+    }
+    if (!Number.isFinite(Number(formEdicionIngreso.precio_por_kilo))
+      || Number(formEdicionIngreso.precio_por_kilo) <= 0) {
+      setErrorEdicion('El precio por kilo debe ser mayor a cero.');
+      return;
+    }
+    const loteInvalido = formEdicionIngreso.detalle_lotes.findIndex((lote) => (
+      !Number.isInteger(Number(lote.cajas))
+      || Number(lote.cajas) < 1
+      || !Number.isInteger(Number(lote.unidades))
+      || Number(lote.unidades) < 1
+      || !Number.isFinite(Number(lote.kilos))
+      || Number(lote.kilos) <= 0
+    ));
+    if (loteInvalido !== -1) {
+      setErrorEdicion(`Completa cajas, unidades y kilos válidos para el lote ${loteInvalido + 1}.`);
+      return;
+    }
+    const kilosEdicion = Number(formEdicionIngreso.detalle_lotes
+      .reduce((acumulado, lote) => acumulado + Number(lote.kilos), 0).toFixed(2));
+    const cajasEdicion = formEdicionIngreso.detalle_lotes
+      .reduce((acumulado, lote) => acumulado + Number(lote.cajas), 0);
+    if (Number((kilosEdicion - (cajasEdicion * 2)).toFixed(2)) <= 0) {
+      setErrorEdicion('El Peso Neto 1 debe ser mayor a cero después de descontar la tara de las cajas.');
+      return;
+    }
+
+    try {
+      setGuardandoEdicionId(ingresoEnEdicion.id);
+      setErrorEdicion('');
+      await recepcionRepository.actualizarLote(ingresoEnEdicion.id, {
+        ...formEdicionIngreso,
+        cantidad_lotes: formEdicionIngreso.detalle_lotes.length,
+      });
+      const recibo = formEdicionIngreso.numero_recibo.trim();
+      setIngresoEnEdicion(null);
+      setFormEdicionIngreso(null);
+      setMensaje({
+        tipo: 'exito',
+        texto: `Ingreso ${recibo} actualizado. Se recalcularon el inventario y el monto.`,
+      });
+      await cargarDatos();
+    } catch (error) {
+      setErrorEdicion(error.message || 'No se pudo actualizar el ingreso.');
+    } finally {
+      setGuardandoEdicionId(null);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -715,6 +833,21 @@ export default function RecepcionPollo() {
       monto: totales.monto + Number(devolucion ? obtenerMontoFinal(row, devolucion) || 0 : 0),
     };
   }, { unidades: 0, kilos: 0, monto: 0 });
+  const resumenEdicion = useMemo(() => {
+    if (!formEdicionIngreso) return null;
+    const lotes = formEdicionIngreso.detalle_lotes;
+    const cajasTotales = lotes.reduce((acumulado, lote) => acumulado + (Number(lote.cajas) || 0), 0);
+    const unidadesTotales = lotes.reduce((acumulado, lote) => acumulado + (Number(lote.unidades) || 0), 0);
+    const kilosTotales = Number(lotes.reduce((acumulado, lote) => acumulado + (Number(lote.kilos) || 0), 0).toFixed(2));
+    const pesoNeto = Number((kilosTotales - (cajasTotales * 2)).toFixed(2));
+    return {
+      cajas: cajasTotales,
+      unidades: unidadesTotales,
+      kilos: kilosTotales,
+      pesoNeto,
+      monto: Number((pesoNeto * Number(formEdicionIngreso.precio_por_kilo || 0)).toFixed(2)),
+    };
+  }, [formEdicionIngreso]);
 
   return (
     <div className={`min-h-screen p-4 md:p-6 lg:p-8 transition-colors duration-300 ${darkMode ? 'bg-slate-950 text-slate-100' : 'bg-gray-100 text-gray-900'}`}>
@@ -803,7 +936,7 @@ export default function RecepcionPollo() {
                 className={`w-full border rounded-xl p-3 text-sm focus:outline-none focus:ring-2 transition ${input}`}
               >
                 <option value="">Seleccione proveedor...</option>
-                {proveedores.map((p) => (
+                {proveedores.filter((p) => p.activo !== false).map((p) => (
                   <option key={p.id} value={p.id}>{p.nombre}</option>
                 ))}
               </select>
@@ -925,7 +1058,7 @@ export default function RecepcionPollo() {
             {/* El total lo calcula la persona, pero la base tambien lo revisa */}
             {total !== null && (
               <div className={`flex items-center justify-between rounded-xl px-4 py-3 border ${darkMode ? 'bg-amber-500/10 border-amber-500/20' : 'bg-amber-50 border-amber-200'}`}>
-                <span className={`text-xs font-bold uppercase tracking-wider ${label}`}>Total a pagar</span>
+                <span className={`text-xs font-bold uppercase tracking-wider ${label}`}>Total a pagar (Peso Neto 1)</span>
                 <span className="text-xl font-black text-amber-500">{total} Bs</span>
               </div>
             )}
@@ -1159,6 +1292,11 @@ export default function RecepcionPollo() {
                       && !verArchivadasPersonales
                       && !devolucion
                       && Number(row.peso_neto_1) > 0;
+                    const tieneDetalleEditable = Array.isArray(row.detalle_lotes)
+                      && row.detalle_lotes.length > 0
+                      && row.detalle_lotes.length === Number(row.cantidad_lotes)
+                      && row.total_cajas != null
+                      && row.proveedor_id != null;
                     return (
                     <tr key={row.id} className={`transition ${rowHover}`}>
                       <td className="p-3 md:p-3.5">{fechaBonita(row.fecha)}</td>
@@ -1245,6 +1383,21 @@ export default function RecepcionPollo() {
                           >
                             <Printer size={13} /> Imprimir
                           </button>
+                          {puedeEditarRecepciones && !verArchivadasPersonales && (
+                            <button
+                              type="button"
+                              onClick={() => abrirEdicionIngreso(row)}
+                              disabled={Boolean(devolucion) || !tieneDetalleEditable || guardandoEdicionId === row.id}
+                              title={devolucion
+                                ? 'No se puede editar un ingreso con devolución confirmada.'
+                                : !tieneDetalleEditable
+                                  ? 'Este ingreso no tiene proveedor y desglose por lote completos para editar.'
+                                  : 'Editar datos del ingreso; las evidencias y firmas se conservarán.'}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${input}`}
+                            >
+                              <Pencil size={13} /> Editar
+                            </button>
+                          )}
                           {verArchivadasPersonales ? (
                             <button
                               type="button"
@@ -1309,6 +1462,177 @@ export default function RecepcionPollo() {
           )}
         </div>
       </div>
+
+      {ingresoEnEdicion && formEdicionIngreso && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) cerrarEdicionIngreso();
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-editar-ingreso-titulo"
+            className={`max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border p-5 shadow-2xl md:p-6 ${card}`}
+          >
+            <div className={`mb-4 flex items-start justify-between gap-3 border-b pb-3 ${divider}`}>
+              <div>
+                <h2 id="modal-editar-ingreso-titulo" className={`text-lg font-bold ${strong}`}>Editar ingreso de planta</h2>
+                <p className={`mt-1 text-sm ${muted}`}>Recibo {ingresoEnEdicion.numero_recibo}</p>
+              </div>
+              <button
+                type="button"
+                onClick={cerrarEdicionIngreso}
+                disabled={guardandoEdicionId === ingresoEnEdicion.id}
+                aria-label="Cerrar edición de ingreso"
+                className={`rounded-lg border p-2 disabled:opacity-40 ${input}`}
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <form onSubmit={guardarEdicionIngreso} className="space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className={`text-xs font-semibold uppercase tracking-wide ${label}`}>
+                  Proveedor
+                  <select
+                    required
+                    value={formEdicionIngreso.proveedor_id}
+                    onChange={(event) => setFormEdicionIngreso((actual) => ({
+                      ...actual,
+                      proveedor_id: event.target.value,
+                    }))}
+                    className={`mt-1 w-full rounded-lg border px-3 py-2.5 text-sm normal-case ${input}`}
+                  >
+                    <option value="">Seleccione proveedor...</option>
+                    {proveedores.map((proveedor) => (
+                      <option
+                        key={proveedor.id}
+                        value={proveedor.id}
+                        disabled={proveedor.activo === false
+                          && String(proveedor.id) !== formEdicionIngreso.proveedor_id}
+                      >
+                        {proveedor.nombre}{proveedor.activo === false ? ' (inactivo)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className={`text-xs font-semibold uppercase tracking-wide ${label}`}>
+                  Número de recibo
+                  <input
+                    required
+                    maxLength={100}
+                    value={formEdicionIngreso.numero_recibo}
+                    onChange={(event) => setFormEdicionIngreso((actual) => ({
+                      ...actual,
+                      numero_recibo: event.target.value,
+                    }))}
+                    className={`mt-1 w-full rounded-lg border px-3 py-2.5 text-sm normal-case ${input}`}
+                  />
+                </label>
+                <label className={`text-xs font-semibold uppercase tracking-wide ${label} sm:col-span-2`}>
+                  Precio por kilo (Bs)
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    value={formEdicionIngreso.precio_por_kilo}
+                    onChange={(event) => setFormEdicionIngreso((actual) => ({
+                      ...actual,
+                      precio_por_kilo: event.target.value,
+                    }))}
+                    className={`mt-1 w-full rounded-lg border px-3 py-2.5 text-sm normal-case sm:max-w-xs ${input}`}
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className={`text-xs font-bold uppercase tracking-wide ${label}`}>Detalle por lote</h3>
+                {formEdicionIngreso.detalle_lotes.map((lote, indice) => (
+                  <div key={lote.id} className={`rounded-xl border p-3 ${divider}`}>
+                    <p className={`mb-2 text-sm font-semibold ${strong}`}>Lote {indice + 1}</p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      {[
+                        ['cajas', 'Cajas', '1'],
+                        ['unidades', 'Unidades', '1'],
+                        ['kilos', 'Kilos brutos', '0.01'],
+                      ].map(([campo, texto, paso]) => (
+                        <label key={campo} className={`text-xs font-semibold uppercase tracking-wide ${label}`}>
+                          {texto}
+                          <input
+                            type="number"
+                            required
+                            min={campo === 'kilos' ? '0.01' : '1'}
+                            step={paso}
+                            value={lote[campo]}
+                            onChange={(event) => cambiarLoteEdicion(indice, campo, event.target.value)}
+                            className={`mt-1 w-full rounded-lg border px-3 py-2.5 text-sm normal-case ${input}`}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <label className={`block text-xs font-semibold uppercase tracking-wide ${label}`}>
+                Observaciones
+                <textarea
+                  rows={3}
+                  maxLength={1000}
+                  value={formEdicionIngreso.observaciones}
+                  onChange={(event) => setFormEdicionIngreso((actual) => ({
+                    ...actual,
+                    observaciones: event.target.value,
+                  }))}
+                  className={`mt-1 w-full resize-y rounded-lg border px-3 py-2.5 text-sm normal-case ${input}`}
+                />
+              </label>
+
+              {resumenEdicion && (
+                <div className={`grid grid-cols-2 gap-3 rounded-xl border p-4 text-xs sm:grid-cols-3 ${divider}`}>
+                  <p className={muted}>Cajas<strong className={`mt-1 block text-base ${strong}`}>{resumenEdicion.cajas}</strong></p>
+                  <p className={muted}>Unidades<strong className={`mt-1 block text-base ${strong}`}>{resumenEdicion.unidades}</strong></p>
+                  <p className={muted}>Kilos brutos<strong className={`mt-1 block text-base ${strong}`}>{resumenEdicion.kilos.toFixed(2)} kg</strong></p>
+                  <p className={muted}>Peso Neto 1<strong className={`mt-1 block text-base ${strong}`}>{resumenEdicion.pesoNeto.toFixed(2)} kg</strong></p>
+                  <p className={muted}>Monto recalculado<strong className="mt-1 block text-base text-emerald-500">Bs {resumenEdicion.monto.toFixed(2)}</strong></p>
+                </div>
+              )}
+
+              <p className={`rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs ${darkMode ? 'text-amber-200' : 'text-amber-800'}`}>
+                Las fotos y firmas no se modifican. El inventario y el monto se recalcularán al guardar.
+                Los ingresos con devolución confirmada, de semanas cerradas o archivadas no se pueden editar.
+              </p>
+
+              {errorEdicion && (
+                <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-500">
+                  {errorEdicion}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={cerrarEdicionIngreso}
+                  disabled={guardandoEdicionId === ingresoEnEdicion.id}
+                  className={`rounded-xl border px-4 py-2.5 text-sm font-semibold disabled:opacity-40 ${input}`}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoEdicionId === ingresoEnEdicion.id}
+                  className="rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {guardandoEdicionId === ingresoEnEdicion.id ? 'Guardando...' : 'Guardar cambios'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
 
       {devolucionSeleccionada && (
         <div

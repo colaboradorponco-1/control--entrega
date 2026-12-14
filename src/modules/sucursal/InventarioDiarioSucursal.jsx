@@ -7,6 +7,7 @@ import { supabase } from '../../config/supabaseClient';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
 import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 
 const fechaHoyBolivia = () => {
   const partes = new Intl.DateTimeFormat('en-CA', {
@@ -54,6 +55,7 @@ export default function InventarioDiarioSucursal({ sucursalId, nombreSucursal, d
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(mensaje, setMensaje);
 
   const cargar = useCallback(async ({
     silencioso = false,

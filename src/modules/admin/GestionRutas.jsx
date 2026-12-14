@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { rutasRepository } from '../../repositories/rutasRepository';
 import { authRepository } from '../../repositories/AuthRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import MapaRuta from '../../components/MapaRuta';
 import {
   ArrowDown, ArrowLeft, ArrowUp, AlertCircle, CheckCircle, Loader2,
@@ -20,6 +21,7 @@ export default function GestionRutas() {
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(mensaje, setMensaje);
   const [form, setForm] = useState(null);
   const [mapaAbierto, setMapaAbierto] = useState({});
 
@@ -51,13 +53,6 @@ export default function GestionRutas() {
       vigente = false;
     };
   }, [cargar]);
-
-  // Auto-cierre del mensaje de éxito a los 5 segundos.
-  useEffect(() => {
-    if (mensaje?.tipo !== 'ok') return;
-    const t = setTimeout(() => setMensaje(null), 5000);
-    return () => clearTimeout(t);
-  }, [mensaje]);
 
   const cargarDatos = async () => {
     const datos = await cargar();

@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { usuariosRepository } from '../../repositories/usuariosRepository';
 import { authRepository } from '../../repositories/AuthRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import { duenosRepository } from '../../repositories/duenosRepository';
 import {
   MENSAJE_POLITICA_PASSWORD,
@@ -88,6 +89,7 @@ export default function GestionUsuarios() {
   const [cargando, setCargando] = useState(true);
   const [busqueda, setBusqueda] = useState('');
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(mensaje, setMensaje);
 
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -124,13 +126,6 @@ export default function GestionUsuarios() {
       setCargando(false);
     }
   }, [esSuperadministrador]);
-
-  // Auto-cierre del mensaje de éxito a los 5 segundos.
-  useEffect(() => {
-    if (mensaje?.tipo !== 'ok') return;
-    const t = setTimeout(() => setMensaje(null), 5000);
-    return () => clearTimeout(t);
-  }, [mensaje]);
 
   useEffect(() => {
     let vigente = true;
