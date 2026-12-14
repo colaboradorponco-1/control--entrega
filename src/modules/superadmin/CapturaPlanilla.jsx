@@ -4,6 +4,7 @@ import { ArrowLeft, Download, Loader2, LockKeyhole, Save, UnlockKeyhole } from '
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { planillaRepository } from '../../repositories/planillaRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import { exportarAExcel } from '../../utils/exportUtils';
 import { aISO, diasDeSemana, inicioSemana } from './planillaUtils';
@@ -99,6 +100,8 @@ export default function CapturaPlanilla() {
   const [cerrando, setCerrando] = useState(false);
   const [error, setError] = useState('');
   const [aviso, setAviso] = useState('');
+  useAutoDismiss(error, setError, '');
+  useAutoDismiss(aviso, setAviso, '');
   const [cerrada, setCerrada] = useState(false);
   const [confirmacionCierre, setConfirmacionCierre] = useState(false);
 

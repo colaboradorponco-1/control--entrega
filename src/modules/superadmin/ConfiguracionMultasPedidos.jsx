@@ -7,6 +7,7 @@ import { configuracionMultasRepository } from '../../repositories/configuracionM
 import { duenosRepository } from '../../repositories/duenosRepository';
 import { multasRepository } from '../../repositories/multasRepository';
 import { sucursalesRepository } from '../../repositories/sucursalesRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import CobroMultasPendientes from '../../components/CobroMultasPendientes';
 
 const TOPE_MAXIMO_BS = 150;
@@ -35,6 +36,9 @@ export default function ConfiguracionMultasPedidos() {
   const [errorDuenos, setErrorDuenos] = useState('');
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
+  useAutoDismiss(errorDuenos, setErrorDuenos, '');
+  useAutoDismiss(error, setError, '');
+  useAutoDismiss(mensaje, setMensaje, '');
 
   const esSuperadministrador = ['superadministrador', 'superadmin'].includes(perfil?.roles?.nombre);
   const card = darkMode ? 'border-slate-800 bg-slate-900' : 'border-gray-200 bg-white';

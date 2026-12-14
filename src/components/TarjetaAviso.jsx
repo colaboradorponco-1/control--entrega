@@ -4,6 +4,7 @@ import {
   Flame, ImageIcon, Info, Loader2, Package, PackageCheck, PackageX, Trash2, Truck, Video, XCircle,
 } from 'lucide-react';
 import ModalConfirmar from './ModalConfirmar';
+import { useAutoDismiss } from '../hooks/useAutoDismiss';
 import { tipoDeAviso } from '../utils/tipoAviso';
 
 export const ETIQUETA_ESTADO_PRODUCTO = {
@@ -353,6 +354,9 @@ export default function TarjetaAviso({
   const [errorDescarga, setErrorDescarga] = useState('');
   const [errorImpresion, setErrorImpresion] = useState('');
   const [errorAccion, setErrorAccion] = useState('');
+  useAutoDismiss(errorDescarga, setErrorDescarga, '');
+  useAutoDismiss(errorImpresion, setErrorImpresion, '');
+  useAutoDismiss(errorAccion, setErrorAccion, '');
   const [confirmar, setConfirmar] = useState(null);
   const [procesandoConfirm, setProcesandoConfirm] = useState(false);
   const [miniaturasFallidas, setMiniaturasFallidas] = useState({});

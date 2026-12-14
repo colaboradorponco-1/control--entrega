@@ -8,6 +8,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { authRepository } from '../../repositories/AuthRepository';
 import { pedidosRepository } from '../../repositories/pedidosRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import { supabase } from '../../config/supabaseClient';
 import { obtenerEstimacionPedido } from '../../utils/estimacionPedido';
 import ModalConfirmar from '../../components/ModalConfirmar';
@@ -59,6 +60,9 @@ export default function PedidosAdmin() {
   const [motivoAccion, setMotivoAccion] = useState('');
   const [procesandoAccion, setProcesandoAccion] = useState(false);
   const [errorAccion, setErrorAccion] = useState('');
+  useAutoDismiss(error, setError, '');
+  useAutoDismiss(mensaje, setMensaje, '');
+  useAutoDismiss(errorAccion, setErrorAccion, '');
 
   const cargar = useCallback(async ({ silencioso = false } = {}) => {
     try {
@@ -267,6 +271,15 @@ export default function PedidosAdmin() {
                       {pedido.estado === 'PENDIENTE' ? <Clock size={12} /> : null}
                       {ETIQUETAS[pedido.estado] || pedido.estado}
                     </span>
+                    {pedido.despacho_externo && (
+                      <p className="mt-1 text-xs font-semibold text-orange-500">
+                        Transporte externo: {pedido.despacho_externo.transportista_nombre}
+                        {' · Carnet '}
+                        {pedido.despacho_externo.transportista_documento}
+                        {' · Placa '}
+                        {pedido.despacho_externo.transportista_placa}
+                      </p>
+                    )}
                     {pedido.estado === 'RECHAZADO' && pedido.motivo_rechazo && (
                       <p className="mt-1 max-w-[220px] text-xs text-rose-500">
                         Motivo: {pedido.motivo_rechazo}

@@ -5,6 +5,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { authRepository } from '../../repositories/AuthRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import AvatarUsuario, { ESTILOS_AVATAR, urlAvatarSvg } from '../../components/AvatarUsuario';
 import {
   MENSAJE_POLITICA_PASSWORD,
@@ -29,6 +30,7 @@ export default function EditarPerfil({ abierto, onCerrar }) {
   const [estiloElegido, setEstiloElegido] = useState('');
   const [semilla, setSemilla] = useState('');
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(mensaje, setMensaje);
   const [confirmacion, setConfirmacion] = useState(null);
   const [trabajando, setTrabajando] = useState('');
   const inputFoto = useRef(null);
@@ -46,12 +48,6 @@ export default function EditarPerfil({ abierto, onCerrar }) {
     setMensaje(null);
     setConfirmacion(null);
   }, [abierto, perfil?.nombre_completo, perfil?.avatar_estilo, perfil?.avatar_semilla]);
-
-  useEffect(() => {
-    if (!mensaje) return undefined;
-    const t = setTimeout(() => setMensaje(null), 6000);
-    return () => clearTimeout(t);
-  }, [mensaje]);
 
   if (!abierto) return null;
 

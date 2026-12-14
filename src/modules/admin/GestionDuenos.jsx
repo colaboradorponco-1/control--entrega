@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { authRepository } from '../../repositories/AuthRepository';
 import { duenosRepository } from '../../repositories/duenosRepository';
 import { sucursalesRepository } from '../../repositories/sucursalesRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import {
   LogOut, Sun, Moon, Plus, Pencil, Trash2, X, ArrowLeft,
@@ -20,6 +21,7 @@ export default function GestionDuenos() {
   const [sucursales, setSucursales] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(mensaje, setMensaje);
   const [sqlFalta, setSqlFalta] = useState(false);
 
   const [modal, setModal] = useState(null);
@@ -73,13 +75,6 @@ export default function GestionDuenos() {
   useEffect(() => {
     cargarDatos();
   }, [cargarDatos]);
-
-  // Auto-cierre del mensaje de éxito a los 5 segundos.
-  useEffect(() => {
-    if (mensaje?.tipo !== 'ok') return;
-    const t = setTimeout(() => setMensaje(null), 5000);
-    return () => clearTimeout(t);
-  }, [mensaje]);
 
   // Que sucursales todavia no son de nadie
   const libres = useMemo(() => {

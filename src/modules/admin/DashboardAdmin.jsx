@@ -9,6 +9,7 @@ import { pedidosRepository } from '../../repositories/pedidosRepository';
 import { sucursalesRepository } from '../../repositories/sucursalesRepository';
 import { exportarAExcel, exportarAPDF } from '../../utils/exportUtils';
 import { stockCrudoActualSucursal } from '../../utils/inventarioSucursal';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import { ArrowLeft, ChevronDown, ChevronUp, LogOut, ShieldCheck, TrendingUp, Package, Truck, DollarSign, RefreshCw, FileSpreadsheet, FileText, Sun, Moon, Users, MapPin, Crown, Route, ShoppingCart, AlertCircle, Search, Clock, Table, Boxes, Download, Eye, Loader2, Printer, X } from 'lucide-react';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
 import GraficoTorta from '../../components/GraficoTorta';
@@ -211,6 +212,9 @@ export default function DashboardAdmin() {
   const [despachoAbierto, setDespachoAbierto] = useState(null);
   const [cargandoReporteDespacho, setCargandoReporteDespacho] = useState(null);
   const [errorReporteDespacho, setErrorReporteDespacho] = useState('');
+  useAutoDismiss(errorSucursales, setErrorSucursales, '');
+  useAutoDismiss(errorInventariosSucursales, setErrorInventariosSucursales, '');
+  useAutoDismiss(errorReporteDespacho, setErrorReporteDespacho, '');
   const [descargandoEvidencia, setDescargandoEvidencia] = useState(null);
   const pedidoAvisoProcesado = useRef(null);
 
@@ -576,6 +580,7 @@ export default function DashboardAdmin() {
   const totalMontoGasto = recepcionesTarjetas.reduce((acc, r) => acc + Number(r.total_monto || 0), 0);
 
   const totalKilosDespachados = despachosPeriodo.reduce((acc, d) => acc + Number(d.kilos || 0), 0);
+  const despachosSinKilos = despachosPeriodo.filter((d) => d.kilos == null).length;
   const totalUnidadesDespachadas = despachosPeriodo.reduce((acc, d) => acc + Number(d.unidades || 0), 0);
   const fechaUltimoInventario = inventario?.fecha
     ? String(inventario.fecha).split('-').reverse().join('/')
@@ -610,19 +615,19 @@ export default function DashboardAdmin() {
       Sucursal: d.sucursales?.nombre || 'N/D',
       Sector: d.sucursales?.sector || 'N/D',
       Unidades: d.unidades,
-      Kilos: d.kilos
+      'Kilos registrados': d.kilos == null ? 'Sin registro histórico' : d.kilos
     }));
     exportarAExcel(datos, 'Reporte_Despachos');
   };
 
   const exportarDespachosPDF = () => {
-    const columnas = ['Fecha', 'Sucursal', 'Sector', 'Unidades', 'Kilos'];
+    const columnas = ['Fecha', 'Sucursal', 'Sector', 'Unidades', 'Kilos registrados'];
     const filas = despachosFiltrados.map(d => [
       d.fecha,
       d.sucursales?.nombre || 'N/D',
       d.sucursales?.sector || 'N/D',
       `${d.unidades} u`,
-      `${d.kilos} kg`
+      d.kilos == null ? 'Sin registro histórico' : `${d.kilos} kg`
     ]);
     exportarAPDF(columnas, filas, 'Reporte General de Despachos', 'Reporte_Despachos');
   };
@@ -782,7 +787,7 @@ export default function DashboardAdmin() {
 
         <div className={`min-w-0 rounded-2xl border p-4 shadow-xl transition-colors duration-300 sm:p-5 xl:p-6 ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-gray-200'}`}>
           <div className="flex justify-between items-center mb-3">
-            <span className={`text-xs uppercase tracking-wider font-bold ${darkMode ? 'text-slate-400' : 'text-gray-500'}`}>Stock actual de planta · no depende del período</span>
+            <span className={`text-xs uppercase tracking-wider font-bold ${darkMode ? 'text-slate-400' : 'text-gray-500'}`}>Stock de planta (kg estimados) · no depende del período</span>
             <div className="p-2.5 bg-purple-500/10 text-purple-500 rounded-xl"><TrendingUp size={22} /></div>
           </div>
           <div className={`text-2xl font-black tracking-tight sm:text-3xl ${darkMode ? 'text-white' : 'text-gray-900'}`}>
@@ -821,18 +826,22 @@ export default function DashboardAdmin() {
         setSucursalFiltro={setSucursalFiltro}
       />
       <div className={`-mt-2 mb-3 flex flex-wrap items-baseline gap-x-2 text-sm ${muted}`}>
-        <span>Despachado en el período:</span>
+        <span>Kilos contabilizados en despachos del período:</span>
         <strong className={darkMode ? 'text-white' : 'text-gray-900'}>
-          {totalKilosDespachados.toLocaleString()} kg
+          {totalKilosDespachados.toLocaleString('es-BO', { maximumFractionDigits: 2 })} kg
         </strong>
         <span>({totalUnidadesDespachadas.toLocaleString()} unidades)</span>
       </div>
+      <p className={`-mt-2 mb-4 text-xs ${muted}`}>
+        Los nuevos despachos usan una equivalencia promedio, no el peso real de cada ave.
+        {despachosSinKilos > 0 && ` ${despachosSinKilos} despachos históricos sin kilos registrados no se incluyen en el total.`}
+      </p>
 
       <section className="min-w-0 rounded-2xl border border-transparent bg-transparent p-0 shadow-none">
         <div className="mb-3">
           <h2 className={`text-base font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>Resumen por sucursal</h2>
           <p className={`mt-1 text-[11px] ${muted}`}>
-            Kilos y unidades despachados en el período; pollo crudo disponible según el último inventario hasta {formatoFecha(periodo.hasta)}.
+            Kilos registrados y unidades despachados en el período; stock estimado de pollo crudo según el último inventario hasta {formatoFecha(periodo.hasta)}.
           </p>
         </div>
         {errorInventariosSucursales && (
@@ -861,7 +870,7 @@ export default function DashboardAdmin() {
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div className={`min-w-0 rounded-lg p-2 ${darkMode ? 'bg-slate-950/55' : 'bg-gray-50'}`}>
-                    <p className={`text-[9px] font-bold uppercase leading-tight ${muted}`}>Kg despachados</p>
+                    <p className={`text-[9px] font-bold uppercase leading-tight ${muted}`}>Kilos contabilizados</p>
                     <p className={`mt-1 text-base font-black ${darkMode ? 'text-white' : 'text-gray-900'}`}>
                       {sucursal.kilosDespachados.toLocaleString('es-BO', { maximumFractionDigits: 2 })} kg
                     </p>
@@ -1100,7 +1109,7 @@ export default function DashboardAdmin() {
                   <th className="p-3.5">Sucursal</th>
                   <th className="p-3.5">Sector</th>
                   <th className="p-3.5">Unidades</th>
-                  <th className="p-3.5">Kilos</th>
+                  <th className="p-3.5">Kilos registrados</th>
                   <th className="p-3.5 text-right">Reporte</th>
                 </tr>
               </thead>
@@ -1118,7 +1127,9 @@ export default function DashboardAdmin() {
                         </span>
                       </td>
                       <td className="p-3.5">{d.unidades} u</td>
-                      <td className="p-3.5 font-bold text-blue-500">{d.kilos} kg</td>
+                      <td className="p-3.5 font-bold text-blue-500">
+                        {d.kilos == null ? 'Sin registro histórico' : `${d.kilos} kg`}
+                      </td>
                       <td className="p-3.5 text-right">
                         <button
                           type="button"
@@ -1237,7 +1248,7 @@ export default function DashboardAdmin() {
                   <dd className="mt-1 text-sm">#{despachoAbierto.id}</dd>
                 </div>
                 <div>
-                  <dt className={`text-xs font-bold uppercase ${muted}`}>Unidades y peso</dt>
+                  <dt className={`text-xs font-bold uppercase ${muted}`}>Unidades y kilos registrados</dt>
                   <dd className="mt-1 text-sm font-semibold">{despachoAbierto.unidades} pollos · {despachoAbierto.kilos} kg</dd>
                 </div>
                 <div>

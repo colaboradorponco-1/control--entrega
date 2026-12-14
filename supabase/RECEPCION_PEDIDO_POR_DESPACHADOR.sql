@@ -1,6 +1,9 @@
 -- La recepcion final la registra el despachador en la sucursal, con evidencia.
 -- Ejecutar manualmente despues de rutas.sql, ARCHIVAR_PEDIDOS_SUCURSAL.sql,
 -- ARREGLAR_RECIBOS_Y_EVIDENCIAS.sql y DESPACHO_SOLO_UNIDADES.sql.
+-- Para habilitar transporte externo, ejecutar DESPACHO_EXTERNO_PLANTA.sql
+-- despues de este archivo. No volver a ejecutar este archivo despues de
+-- habilitarlo: reemplazaria las funciones que permiten recibir pedidos externos.
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.guardar_pedido()

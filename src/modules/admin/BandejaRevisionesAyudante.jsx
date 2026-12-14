@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { supabase } from '../../config/supabaseClient';
 import { authRepository } from '../../repositories/AuthRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
 import {
   AlertCircle, ArrowLeft, CheckCircle, Clock, DollarSign, Eye,
@@ -28,6 +29,8 @@ export default function BandejaRevisionesAyudante() {
   const [procesandoId, setProcesandoId] = useState(null);
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
+  useAutoDismiss(error, setError, '');
+  useAutoDismiss(mensaje, setMensaje, '');
   const [evidencias, setEvidencias] = useState({});
   const [urls, setUrls] = useState({});
 

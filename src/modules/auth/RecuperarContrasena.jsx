@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { authRepository } from '../../repositories/AuthRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import { KeyRound, Mail, ArrowLeft, Sun, Moon, AlertCircle, CheckCircle } from 'lucide-react';
 
 export default function RecuperarContrasena() {
@@ -9,6 +10,7 @@ export default function RecuperarContrasena() {
   const [email, setEmail] = useState('');
   const [enviado, setEnviado] = useState(false);
   const [error, setError] = useState(null);
+  useAutoDismiss(error, setError);
   const [cargando, setCargando] = useState(false);
   const navigate = useNavigate();
 

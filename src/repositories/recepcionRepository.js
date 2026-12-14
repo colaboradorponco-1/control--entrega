@@ -70,6 +70,7 @@ const CAMPOS_RECEPCION_COMPLETO = `
         numero_recibo,
         fecha,
         creado_en,
+        proveedor_id,
         kilos,
         unidades,
         precio_por_kilo,
@@ -108,6 +109,7 @@ const CAMPOS_RECEPCION_SIN_EVIDENCIA = `
         numero_recibo,
         fecha,
         creado_en,
+        proveedor_id,
         kilos,
         unidades,
         precio_por_kilo,
@@ -136,10 +138,41 @@ const CAMPOS_RECEPCION_LEGACY = CAMPOS_RECEPCION_SIN_DETALLE_NI_EVIDENCIA
   .replace('        peso_neto_1,\n', '')
   .replace('        cantidad_lotes,\n', '');
 
+function normalizarDetalleLotes(detalleLotes, cantidadLotes) {
+  if (!Array.isArray(detalleLotes) || detalleLotes.length !== Number(cantidadLotes)) {
+    throw new Error('El detalle debe incluir todos los lotes indicados');
+  }
+
+  const lotes = detalleLotes.map((lote, indice) => {
+    const cajas = Number(lote?.cajas);
+    const unidades = Number(lote?.unidades);
+    const kilos = Number(lote?.kilos);
+    if (!Number.isInteger(cajas) || cajas < 1) {
+      throw new Error(`Las cajas del lote ${indice + 1} deben ser un entero mayor a cero`);
+    }
+    if (!Number.isInteger(unidades) || unidades < 1) {
+      throw new Error(`Las unidades del lote ${indice + 1} deben ser un entero mayor a cero`);
+    }
+    if (!Number.isFinite(kilos) || kilos <= 0) {
+      throw new Error(`Los kilos del lote ${indice + 1} deben ser mayores a cero`);
+    }
+    return { cajas, unidades, kilos: Number(kilos.toFixed(2)) };
+  });
+
+  const cajasTotales = lotes.reduce((total, lote) => total + lote.cajas, 0);
+  const unidadesTotales = lotes.reduce((total, lote) => total + lote.unidades, 0);
+  const kilosTotales = Number(lotes.reduce((total, lote) => total + lote.kilos, 0).toFixed(2));
+  if (Number((kilosTotales - (cajasTotales * 2)).toFixed(2)) <= 0) {
+    throw new Error('El peso neto 1 debe ser mayor a cero');
+  }
+
+  return { lotes, unidadesTotales, kilosTotales };
+}
+
 export const recepcionRepository = {
   // Obtener lista de proveedores para el selector del formulario
-  async obtenerProveedores() {
-    return proveedoresRepository.listar({ soloActivos: true });
+  async obtenerProveedores({ soloActivos = true } = {}) {
+    return proveedoresRepository.listar({ soloActivos });
   },
 
   // Historial de recepciones, con la evidencia de cada lote
@@ -224,36 +257,9 @@ export const recepcionRepository = {
       fotosExtra = [], fotosLote = [], cantidadLotes, detalleLotes = [], ubicacion,
     } = datos;
 
-    if (!Array.isArray(detalleLotes) || detalleLotes.length !== Number(cantidadLotes)) {
-      throw new Error('El detalle debe incluir todos los lotes indicados');
-    }
-    const lotesNormalizados = detalleLotes.map((lote, indice) => {
-      const cajasLote = Number(lote?.cajas);
-      const unidadesLote = Number(lote?.unidades);
-      const kilosLote = Number(lote?.kilos);
-      if (!Number.isInteger(cajasLote) || cajasLote < 1) {
-        throw new Error(`Las cajas del lote ${indice + 1} deben ser un entero mayor a cero`);
-      }
-      if (!Number.isInteger(unidadesLote) || unidadesLote < 1) {
-        throw new Error(`Las unidades del lote ${indice + 1} deben ser un entero mayor a cero`);
-      }
-      if (!Number.isFinite(kilosLote) || kilosLote <= 0) {
-        throw new Error(`Los kilos del lote ${indice + 1} deben ser mayores a cero`);
-      }
-      return {
-        cajas: cajasLote,
-        unidades: unidadesLote,
-        kilos: Number(kilosLote.toFixed(2)),
-      };
-    });
-    const cajasTotales = lotesNormalizados.reduce((total, lote) => total + lote.cajas, 0);
-    const unidadesTotales = lotesNormalizados.reduce((total, lote) => total + lote.unidades, 0);
-    const kilosTotales = Number(lotesNormalizados.reduce((total, lote) => total + lote.kilos, 0).toFixed(2));
-    if (unidadesTotales !== Number(unidades) || kilosTotales !== Number(kilos)) {
+    const normalizado = normalizarDetalleLotes(detalleLotes, cantidadLotes);
+    if (normalizado.unidadesTotales !== Number(unidades) || normalizado.kilosTotales !== Number(kilos)) {
       throw new Error('Los totales no coinciden con la suma del detalle de los lotes');
-    }
-    if (Number((kilosTotales - (cajasTotales * 2)).toFixed(2)) <= 0) {
-      throw new Error('El peso neto 1 debe ser mayor a cero');
     }
 
     if (fotosExtra.length > 8) throw new Error('Solo se permiten 8 fotos de observación');
@@ -282,8 +288,8 @@ export const recepcionRepository = {
     const parametros = {
       p_numero_recibo: numero_recibo,
       p_proveedor_id: proveedor_id ? Number(proveedor_id) : null,
-      p_kilos: kilosTotales,
-      p_unidades: unidadesTotales,
+      p_kilos: normalizado.kilosTotales,
+      p_unidades: normalizado.unidadesTotales,
       p_precio_por_kilo: Number(precio_por_kilo),
       p_foto_url: rutasLote[0] ?? null,
       p_firma_entrega_url: rutas.firmaEntrega ?? null,
@@ -296,9 +302,33 @@ export const recepcionRepository = {
       p_fotos_lote: rutasLote,
       p_latitude: ubicacion?.lat ?? null,
       p_longitud: ubicacion?.longitude ?? null,
-      p_detalle_lotes: lotesNormalizados,
+      p_detalle_lotes: normalizado.lotes,
     };
     const { data, error } = await supabase.rpc('registrar_lote_proveedor', parametros);
+
+    if (error) throw error;
+    return data;
+  },
+
+  async actualizarLote(recepcionId, datos) {
+    const proveedorId = Number(datos.proveedor_id);
+    const precioPorKilo = Number(datos.precio_por_kilo);
+    if (!Number.isInteger(proveedorId) || proveedorId < 1) {
+      throw new Error('Selecciona un proveedor');
+    }
+    if (!Number.isFinite(precioPorKilo) || precioPorKilo <= 0) {
+      throw new Error('El precio por kilo debe ser mayor a cero');
+    }
+
+    const normalizado = normalizarDetalleLotes(datos.detalle_lotes, datos.cantidad_lotes);
+    const { data, error } = await supabase.rpc('actualizar_lote_proveedor', {
+      p_recepcion_id: Number(recepcionId),
+      p_numero_recibo: datos.numero_recibo?.trim() || null,
+      p_proveedor_id: proveedorId,
+      p_precio_por_kilo: precioPorKilo,
+      p_detalle_lotes: normalizado.lotes,
+      p_observaciones: datos.observaciones?.trim() || null,
+    });
 
     if (error) throw error;
     return data;

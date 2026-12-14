@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../config/supabaseClient';
 import { useTheme } from '../../context/ThemeContext';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import {
   ArrowLeft, RefreshCw, Search, Table, AlertCircle, ChevronDown, ChevronUp,
   ChevronLeft, ChevronRight,
@@ -48,6 +49,7 @@ export default function RegistroActividad() {
   const [logs, setLogs] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
+  useAutoDismiss(error, setError, '');
   const [busqueda, setBusqueda] = useState('');
   const [busquedaAplicada, setBusquedaAplicada] = useState('');
   const [tablaFiltro, setTablaFiltro] = useState('todas');

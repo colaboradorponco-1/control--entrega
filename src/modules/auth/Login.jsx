@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { authRepository } from '../../repositories/AuthRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import InstalarAplicacion from '../../components/InstalarAplicacion';
 import {
   LogIn, Lock, Mail, AlertCircle, Sun, Moon,
@@ -54,6 +55,8 @@ export default function Login() {
   const [verPassword, setVerPassword] = useState(false);
   const [error, setError] = useState(null);
   const [aviso, setAviso] = useState(null);
+  useAutoDismiss(error, setError);
+  useAutoDismiss(aviso, setAviso);
   const [cargando, setCargando] = useState(false);
 
   const [intentos, setIntentos] = useState(() => leer(CLAVE_INTENTOS) || 0);

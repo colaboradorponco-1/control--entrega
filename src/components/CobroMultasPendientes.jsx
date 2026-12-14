@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckSquare, Loader2, RefreshCw, Wallet, XSquare } from 'lucide-react';
 import ModalConfirmar from './ModalConfirmar';
 import { useTheme } from '../context/ThemeContext';
+import { useAutoDismiss } from '../hooks/useAutoDismiss';
 
 const formatearMonto = (monto) => `Bs. ${Number(monto || 0).toFixed(2)}`;
 const SIN_DUENOS = [];
@@ -44,6 +45,8 @@ export default function CobroMultasPendientes({
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
+  useAutoDismiss(error, setError, '');
+  useAutoDismiss(mensaje, setMensaje, '');
   const [duenoSeleccionado, setDuenoSeleccionado] = useState(tipo === 'pedidos' ? '' : 'todos');
   const [confirmacion, setConfirmacion] = useState(null);
 

@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import { RefreshCw, Truck, MapPin } from 'lucide-react';
 import { supabase } from '../config/supabaseClient';
 import { fondosDeMapa } from '../utils/capasMapa';
+import { useAutoDismiss } from '../hooks/useAutoDismiss';
 import {
   aCoordenada,
   animarMarcador,
@@ -58,6 +59,7 @@ export default function MapaFlota({ pedidos = PEDIDOS_VACIO, theme = TEMA_VACIO,
   const [seguimientos, setSeguimientos] = useState({});
   const [nombres, setNombres] = useState({});
   const [error, setError] = useState('');
+  useAutoDismiss(error, setError, '');
   const [actualizando, setActualizando] = useState(false);
 
   const destinos = useMemo(() => {

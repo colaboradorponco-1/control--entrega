@@ -1,6 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { authRepository } from '../repositories/AuthRepository';
+import { useAutoDismiss } from '../hooks/useAutoDismiss';
 import { useMemo, useState } from 'react';
 
 /**
@@ -9,6 +10,7 @@ import { useMemo, useState } from 'react';
 export default function ProtectedRoute({ children, rolesPermitidos, excluirSuperadmin }) {
   const { usuario, perfil, perfilError, cargando, sesionExpirada } = useAuth();
   const [errorCerrarSesion, setErrorCerrarSesion] = useState(null);
+  useAutoDismiss(errorCerrarSesion, setErrorCerrarSesion);
 
   const cerrarSesion = async () => {
     setErrorCerrarSesion(null);

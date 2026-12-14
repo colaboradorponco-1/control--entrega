@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, Share2, X } from 'lucide-react';
+import { useAutoDismiss } from '../hooks/useAutoDismiss';
 
 export default function InstalarAplicacion({ darkMode }) {
   const [eventoInstalacion, setEventoInstalacion] = useState(null);
@@ -7,6 +8,7 @@ export default function InstalarAplicacion({ darkMode }) {
   const [instalada, setInstalada] = useState(false);
   const [esIOS, setEsIOS] = useState(false);
   const [errorInstalacion, setErrorInstalacion] = useState('');
+  useAutoDismiss(errorInstalacion, setErrorInstalacion, '');
 
   useEffect(() => {
     const navegador = window.navigator;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { planillaRepository } from '../../repositories/planillaRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 
 const numero = (valor, decimales = 0) => Number(valor || 0).toLocaleString('es-BO', {
   minimumFractionDigits: decimales,
@@ -18,6 +19,8 @@ export default function InventarioPorAvicola({
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
+  useAutoDismiss(error, setError, '');
+  useAutoDismiss(mensaje, setMensaje, '');
 
   const card = oscuro ? 'border-slate-800 bg-slate-900' : 'border-gray-200 bg-white';
   const texto = oscuro ? 'text-slate-200' : 'text-gray-800';

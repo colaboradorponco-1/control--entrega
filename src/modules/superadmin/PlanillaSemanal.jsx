@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { planillaRepository } from '../../repositories/planillaRepository';
 import { recepcionRepository } from '../../repositories/recepcionRepository';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import ModalConfirmar from '../../components/ModalConfirmar';
 import { exportarAExcel, exportarAPDF } from '../../utils/exportUtils';
 import SeccionCompras from './SeccionCompras';
@@ -77,16 +78,11 @@ export default function PlanillaSemanal() {
   });
   const [guardandoAjusteInventario, setGuardandoAjusteInventario] = useState(false);
   const [errorAjusteInventario, setErrorAjusteInventario] = useState('');
+  useAutoDismiss(aviso, setAviso);
+  useAutoDismiss(errorAjusteInventario, setErrorAjusteInventario, '');
   const ventasRef = useRef(new Map());
   const ventasPendientesRef = useRef(new Set());
   const vistaInicialVentasRef = useRef(false);
-
-  useEffect(() => {
-    if (!aviso || guardando || procesandoCompras || procesandoVentas) return undefined;
-    const duracion = aviso.tipo === 'error' ? 8000 : 5000;
-    const temporizador = window.setTimeout(() => setAviso(null), duracion);
-    return () => window.clearTimeout(temporizador);
-  }, [aviso, guardando, procesandoCompras, procesandoVentas]);
 
   const dias = useMemo(() => diasDeSemana(inicio), [inicio]);
   const rango = useMemo(() => rangoSemana(inicio), [inicio]);
@@ -793,7 +789,7 @@ export default function PlanillaSemanal() {
       Origen: 'Stock total de planta',
       'S. AYER': Number(stockAuto.kilos_iniciales) || 0,
       ENTRANTE: Number(stockAuto.kilos_recibidos) || 0,
-      SALIENTE: Number(stockAuto.kilos_despachados) || 0,
+      'SALIENTE KG EQ.': Number(stockAuto.kilos_despachados) || 0,
       AJUSTES: Number(stockAuto.kilos_ajustados) || 0,
       'S. HOY': Number(stockAuto.kilos_saldo) || 0,
       'UNIDADES AJUSTADAS': Number(stockAuto.unidades_ajustadas) || 0,
@@ -807,14 +803,14 @@ export default function PlanillaSemanal() {
       fila.Origen,
       fila['S. AYER'],
       fila.ENTRANTE,
-      fila.SALIENTE,
+      fila['SALIENTE KG EQ.'],
       fila.AJUSTES,
       fila['S. HOY'],
       fila['UNIDADES AJUSTADAS'],
       fila['UNIDADES HOY'],
     ]);
     exportarAPDF(
-      ['Origen', 'S. AYER (kg)', 'ENTRANTE (kg)', 'SALIENTE (kg)', 'AJUSTES (kg)', 'S. HOY (kg)', 'AJUSTE (unid.)', 'S. HOY (unid.)'],
+      ['Origen', 'S. AYER (kg)', 'ENTRANTE (kg)', 'SALIENTE (kg eq.)', 'AJUSTES (kg)', 'S. HOY estimado (kg)', 'AJUSTE (unid.)', 'S. HOY (unid.)'],
       filas,
       `Inventario ${iso}`,
       `Inventario_${iso}`,

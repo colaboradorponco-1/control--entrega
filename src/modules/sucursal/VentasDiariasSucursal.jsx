@@ -3,6 +3,7 @@ import { AlertCircle, Archive, CheckCircle, Loader2, Lock, Play, TrendingUp, Unl
 import { planillaRepository } from '../../repositories/planillaRepository';
 import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
 import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 
 const fechaHoyBolivia = () => {
   const partes = new Intl.DateTimeFormat('en-CA', {
@@ -22,6 +23,7 @@ export default function VentasDiariasSucursal({ sucursalId, nombreSucursal, dark
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(mensaje, setMensaje);
   const [iniciadaEn, setIniciadaEn] = useState(null);
   const [cerradaEn, setCerradaEn] = useState(null);
   const [bandejaHistorial, setBandejaHistorial] = useState('activos');

@@ -9,6 +9,7 @@ import { evidenciasRepository } from '../repositories/evidenciasRepository';
 import { supabase } from '../config/supabaseClient';
 import { obtenerEstimacionPedido } from '../utils/estimacionPedido';
 import { useArchivoPersonal } from '../hooks/useArchivoPersonal';
+import { useAutoDismiss } from '../hooks/useAutoDismiss';
 import FirmaCanvas from './FirmaCanvas';
 import FotosObservaciones from './FotosObservaciones';
 import FormularioRecepcion from './FormularioRecepcion';
@@ -75,9 +76,11 @@ export default function PedidosProduccion({
   onLimpiarFiltroSucursal,
   panelLateral = null,
   onResumenPedidosSucursalChange,
+  ocultarTransporteExterno = false,
 }) {
   const { darkMode, toggleTheme } = useTheme();
   const { perfil } = useAuth();
+  const esDespachador = perfil?.roles?.nombre === 'despachador';
   const puedeArchivar = ['operador_planta', 'despachador'].includes(perfil?.roles?.nombre);
   const archivoPersonal = useArchivoPersonal(TIPOS_ARCHIVO_PERSONAL.PEDIDOS, puedeArchivar);
   const navigate = useNavigate();
@@ -86,6 +89,12 @@ export default function PedidosProduccion({
   const [searchParams] = useSearchParams();
   const pedidoObjetivo = searchParams.get('pedido');
   const [destacadoId, setDestacadoId] = useState(null);
+  const puedeVerKilosEquivalentes = [
+    'operador_planta',
+    'administrador',
+    'superadmin',
+    'superadministrador',
+  ].includes(perfil?.roles?.nombre);
 
   const [pedidos, setPedidos] = useState([]);
   const [cargando, setCargando] = useState(true);
@@ -94,12 +103,15 @@ export default function PedidosProduccion({
   const [cargandoResumen, setCargandoResumen] = useState(true);
   const [errorResumen, setErrorResumen] = useState('');
   const [mensaje, setMensaje] = useState(null);
+  useAutoDismiss(errorResumen, setErrorResumen, '');
+  useAutoDismiss(mensaje, setMensaje);
   const [procesando, setProcesando] = useState(null);
   const [fechaEstimacionSeleccionada, setFechaEstimacionSeleccionada] = useState(null);
   const [mostrarModalEstimacionFecha, setMostrarModalEstimacionFecha] = useState(false);
   const [tiempoPreparacionHoras, setTiempoPreparacionHoras] = useState('0');
   const [tiempoPreparacionMinutos, setTiempoPreparacionMinutos] = useState('30');
   const [errorEstimacionFecha, setErrorEstimacionFecha] = useState('');
+  useAutoDismiss(errorEstimacionFecha, setErrorEstimacionFecha, '');
   const [procesandoEstimacionFecha, setProcesandoEstimacionFecha] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());
   const [pesando, setPesando] = useState(null);
@@ -125,6 +137,7 @@ export default function PedidosProduccion({
   const [estadoGps, setEstadoGps] = useState('');
   const [disponibilidad, setDisponibilidad] = useState(null);
   const [errorDisponibilidad, setErrorDisponibilidad] = useState('');
+  useAutoDismiss(errorDisponibilidad, setErrorDisponibilidad, '');
   const [mostrarInventario, setMostrarInventario] = useState(false);
   const [actualizandoInventario, setActualizandoInventario] = useState(false);
   const ultimaActualizacionGps = useRef(0);
@@ -268,13 +281,21 @@ export default function PedidosProduccion({
   const cargar = useCallback(async ({ silencioso = false } = {}) => {
     try {
       if (!silencioso) setCargando(true);
-      setPedidos(await pedidosRepository.listar());
+      let pedidosCargados = await pedidosRepository.listar({
+        incluirKilosEquivalentes: puedeVerKilosEquivalentes,
+        incluirDatosTransporteExterno: !(ocultarTransporteExterno && esDespachador),
+      });
+      if (ocultarTransporteExterno && esDespachador) {
+        const idsExternos = new Set(await pedidosRepository.listarIdsDespachosExternos());
+        pedidosCargados = pedidosCargados.filter((pedido) => !idsExternos.has(Number(pedido.id)));
+      }
+      setPedidos(pedidosCargados);
     } catch (err) {
       setMensaje({ tipo: 'error', texto: err.message || 'No se pudieron cargar los pedidos' });
     } finally {
       if (!silencioso) setCargando(false);
     }
-  }, []);
+  }, [esDespachador, ocultarTransporteExterno, puedeVerKilosEquivalentes]);
 
   const cargarResumenPedidosPorCompletar = useCallback(async ({ silencioso = false } = {}) => {
     if (!mostrarResumenPedidosPorCompletar) return;
@@ -406,12 +427,6 @@ export default function PedidosProduccion({
       navigator.geolocation.clearWatch(watchId);
     };
   }, [perfil?.id, perfil?.roles?.nombre, pedidosEnCaminoKey]);
-
-  useEffect(() => {
-    if (!mensaje) return;
-    const t = setTimeout(() => setMensaje(null), 5000);
-    return () => clearTimeout(t);
-  }, [mensaje]);
 
   useEffect(() => {
     const intervalo = window.setInterval(() => setAhora(Date.now()), 30000);
@@ -731,6 +746,7 @@ export default function PedidosProduccion({
   const puedeVerInventario = ['operador_planta', 'administrador', 'superadmin'].includes(perfil?.roles?.nombre);
 
   const actualizarInventario = async () => {
+    if (!puedeVerInventario) return;
     setActualizandoInventario(true);
     setErrorDisponibilidad('');
     try {
@@ -741,6 +757,13 @@ export default function PedidosProduccion({
       setActualizandoInventario(false);
     }
   };
+
+  useEffect(() => {
+    if (puedeVerInventario) return;
+    setMostrarInventario(false);
+    setDisponibilidad(null);
+    setErrorDisponibilidad('');
+  }, [puedeVerInventario]);
 
   return (
     <div className={`min-h-screen ${darkMode ? 'bg-slate-950 text-slate-100' : 'bg-gray-100 text-gray-900'}`}>
@@ -1083,6 +1106,11 @@ export default function PedidosProduccion({
                                   </span>
                                 )}
                                 <span className={`text-[11px] ${muted}`}>#{p.id}</span>
+                                {p.despacho_externo && (
+                                  <span className="rounded-full border border-orange-400/40 bg-orange-500/10 px-2 py-0.5 text-[10px] font-bold text-orange-300">
+                                    Transporte externo · {p.despacho_externo.transportista_nombre}
+                                  </span>
+                                )}
                                 {p.emergencia && (
                                   <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-bold text-red-500">
                                     <AlertCircle size={11} /> Emergencia
@@ -1092,7 +1120,9 @@ export default function PedidosProduccion({
 
                               <p className={`${compactoPlanta ? 'mt-1' : 'mt-1.5'} ${compactoPlanta ? 'text-[13px]' : 'text-sm'} ${normal}`}>
                                 <span className="font-bold">{p.unidades} unidades</span>
-                                {Number(p.kilos_despachados) > 0 && <span className={muted}> · {p.kilos_despachados} kg</span>}
+                                {puedeVerKilosEquivalentes && Number(p.kilos_despachados) > 0 && (
+                                  <span className={muted}> · {p.kilos_despachados} kg eq.</span>
+                                )}
                               </p>
                               {['EN_PREPARACION', 'RECOGIDO'].includes(estado) && (() => {
                                 const estimacion = obtenerEstimacionPedido(p, ahora);
@@ -1413,7 +1443,7 @@ export default function PedidosProduccion({
         </div>
       )}
 
-      {mostrarInventario && (
+      {mostrarInventario && puedeVerInventario && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <section
             role="dialog"
@@ -1447,7 +1477,9 @@ export default function PedidosProduccion({
                   <div className={`${card} rounded-xl border p-3`}>
                     <p className={`text-[10px] font-bold uppercase tracking-wide ${muted}`}>Stock total de planta</p>
                     <p className={`mt-1 text-xl font-black ${strong}`}>{disponibilidad.unidades_stock} <span className="text-xs font-semibold">unid.</span></p>
-                    <p className={`text-xs ${muted}`}>{Number(disponibilidad.kilos_stock).toLocaleString()} kg</p>
+                    {puedeVerKilosEquivalentes && (
+                      <p className={`text-xs ${muted}`}>{Number(disponibilidad.kilos_stock).toLocaleString()} kg</p>
+                    )}
                   </div>
                   <div className={`${card} rounded-xl border p-3`}>
                     <p className={`text-[10px] font-bold uppercase tracking-wide ${muted}`}>Reservado</p>
@@ -1461,7 +1493,7 @@ export default function PedidosProduccion({
                   </div>
                 </div>
                 <p className={`mt-3 text-xs ${muted}`}>
-                  Se reservan pedidos en preparación y listos. Los pedidos en camino ya fueron descontados del inventario al despacharse.
+                  El stock es el saldo actual; la reserva solo suma pedidos en preparación y listos. Los pedidos en camino dejan de figurar como reserva y su salida se registra en el despacho. Las salidas anteriores al cálculo nuevo pueden no tener kilos equivalentes.
                 </p>
               </>
             ) : (

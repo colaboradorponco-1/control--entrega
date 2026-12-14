@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { AlertCircle, Archive, ArchiveRestore, ArrowLeft, ChevronLeft, ChevronRight, ClipboardList, Loader2, Moon, Printer, Sun } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
+import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import { pedidosRepository } from '../../repositories/pedidosRepository';
 import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
 import { supabase } from '../../config/supabaseClient';
@@ -26,6 +27,8 @@ export default function ReportesRosticeroDueno() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
+  useAutoDismiss(error, setError, '');
+  useAutoDismiss(mensaje, setMensaje, '');
   const [periodo, setPeriodo] = useState(rangoUltimos30Dias);
   const [sucursalFiltro, setSucursalFiltro] = useState('todas');
   const [verArchivadosPersonales, setVerArchivadosPersonales] = useState(false);

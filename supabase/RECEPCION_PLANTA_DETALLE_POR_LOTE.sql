@@ -60,10 +60,21 @@ ALTER TABLE public.recepcion_pollo
       END
     ) STORED;
 
+ALTER TABLE public.recepcion_pollo
+  DROP COLUMN IF EXISTS total_monto;
+
+ALTER TABLE public.recepcion_pollo
+  ADD COLUMN total_monto NUMERIC(14, 2)
+    GENERATED ALWAYS AS (
+      round((kilos - (COALESCE(total_cajas, 0) * 2)) * precio_por_kilo, 2)
+    ) STORED;
+
 COMMENT ON COLUMN public.recepcion_pollo.detalle_lotes IS
   'Cajas, unidades y kilos brutos recibidos por cada lote, como arreglo JSON.';
 COMMENT ON COLUMN public.recepcion_pollo.peso_neto_1 IS
   'Kilos brutos menos 2 kg de tara por cada caja.';
+COMMENT ON COLUMN public.recepcion_pollo.total_monto IS
+  'Pago original calculado con Peso Neto 1 por el precio por kilo.';
 
 DO $$
 BEGIN

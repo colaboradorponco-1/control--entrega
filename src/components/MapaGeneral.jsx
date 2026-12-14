@@ -5,6 +5,7 @@ import 'leaflet.markercluster';
 import 'leaflet.markercluster/dist/MarkerCluster.css';
 import { AlertCircle, Loader2, MapPin, MapPinOff } from 'lucide-react';
 import { fondosDeMapa } from '../utils/capasMapa';
+import { useAutoDismiss } from '../hooks/useAutoDismiss';
 
 /**
  * mapa general para el administrador: muestra todos los puntos que
@@ -74,6 +75,7 @@ export default function MapaGeneral({ puntos = PUNTOS_VACIO, theme = TEMA_VACIO,
   const teselas = useRef(null);
   const claves = useRef('');
   const [errorTeselas, setErrorTeselas] = useState('');
+  useAutoDismiss(errorTeselas, setErrorTeselas, '');
   const [filtros, setFiltros] = useState({ recepcion: true, despacho: true, entrega: true });
 
   // Solo se dibujan los tipos que estan encendidos en la leyenda.

@@ -161,6 +161,10 @@ export const rutaParaAviso = (aviso, rol) => {
   //    acceso a su bandeja; el recibo se consulta directamente en el aviso.
   if (tipo.startsWith('RECEPCION')) return protegerDestino(rutaDePedidos(aviso, rol));
 
+  if (tipo === 'PEDIDO_TRANSPORTE_EXTERNO' && rol === 'despachador') {
+    return { ruta: '/notificaciones' };
+  }
+
   if (
     tipo === 'PEDIDO_EN_CAMINO'
     && ['administrador', 'superadministrador', 'superadmin'].includes(rol)

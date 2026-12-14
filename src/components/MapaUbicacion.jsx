@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import { MapPin, Navigation, Trash2, Loader2, Search, Link2 } from 'lucide-react';
 import { leerUbicacionDeEnlace } from '../utils/coordenadasMapa';
 import { enlaceMapaRepository } from '../repositories/enlaceMapaRepository';
+import { useAutoDismiss } from '../hooks/useAutoDismiss';
 
 /**
  * mapa para marcar donde pasa la entrega.
@@ -92,6 +93,7 @@ export default function MapaUbicacion({
   const [consulta, setConsulta] = useState('');
   const [resultados, setResultados] = useState([]);
   const [errorBusqueda, setErrorBusqueda] = useState('');
+  useAutoDismiss(errorBusqueda, setErrorBusqueda, '');
 
   // El mapa se arma una sola vez. cualquier cambio despues se
   // hace sobre la instancia viva, sin volver a crearla.
