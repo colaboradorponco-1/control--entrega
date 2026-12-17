@@ -17,6 +17,14 @@ const CAMPOS_PEDIDO_BASE = `
   sucursales ( nombre, sector, latitude, longitude )
 `;
 
+const CAMPOS_MULTA_PEDIDO = `
+  es_pedido_tardio,
+  minutos_retraso,
+  monto_multa,
+  multa_pago_id,
+  multa_excluida_en
+`;
+
 const CAMPOS_PEDIDO_SIN_EVIDENCIA = `
   ${CAMPOS_PEDIDO_BASE},
   kilos_despachados,
@@ -135,6 +143,7 @@ export const pedidosRepository = {
     estados,
     incluirKilosEquivalentes = true,
     incluirDatosTransporteExterno = true,
+    incluirMultasPendientes = false,
   } = {}) {
     const camposPedidoCompleto = incluirKilosEquivalentes
       ? CAMPOS_PEDIDO_COMPLETO
@@ -146,12 +155,19 @@ export const pedidosRepository = {
       ? CAMPOS_PEDIDO_SIN_EVIDENCIA
       : quitarKilosDespachados(CAMPOS_PEDIDO_SIN_EVIDENCIA);
 
-    const consultar = async (campos, incluirEstimaciones = true) => {
-      const seleccion = incluirEstimaciones
+    const consultar = async (
+      campos,
+      incluirEstimaciones = true,
+      incluirMultas = incluirMultasPendientes,
+    ) => {
+      const seleccionBase = incluirEstimaciones
         ? campos
         : campos
           .replace('llegada_estimada_en,', '')
           .replace('preparacion_estimada_hasta,', '');
+      const seleccion = incluirMultas
+        ? `${seleccionBase}, ${CAMPOS_MULTA_PEDIDO}`
+        : seleccionBase;
       let query = supabase.from('pedidos').select(seleccion).order('creado_en', { ascending: false });
       if (estados?.length) query = query.in('estado', estados);
       return query;
@@ -161,29 +177,36 @@ export const pedidosRepository = {
     // sin ellas, para que la pantalla no quede en blanco mientras se
     // corren los SQL de emergencia o reportes.
     let { data, error } = await consultar(camposPedidoCompleto);
+    if (error && incluirMultasPendientes && esColumnaFaltante(error.message)) {
+      const sinMultas = await consultar(camposPedidoCompleto, true, false);
+      if (!sinMultas.error) {
+        data = sinMultas.data;
+        error = null;
+      }
+    }
     if (error && esColumnaFaltante(error.message)) {
-      const sinEstimaciones = await consultar(camposPedidoCompleto, false);
+      const sinEstimaciones = await consultar(camposPedidoCompleto, false, false);
       if (!sinEstimaciones.error) {
         data = sinEstimaciones.data;
         error = null;
       }
     }
     if (error && esColumnaFaltante(error.message)) {
-      const sinEmergencia = await consultar(camposPedidoSinEmergencia, false);
+      const sinEmergencia = await consultar(camposPedidoSinEmergencia, false, false);
       if (!sinEmergencia.error) {
         data = sinEmergencia.data;
         error = null;
       }
     }
     if (error && esColumnaFaltante(error.message)) {
-      const sinEvidencia = await consultar(camposPedidoSinEvidencia, false);
+      const sinEvidencia = await consultar(camposPedidoSinEvidencia, false, false);
       if (!sinEvidencia.error) {
         data = sinEvidencia.data;
         error = null;
       }
     }
     if (error && esColumnaFaltante(error.message)) {
-      const base = await consultar(CAMPOS_PEDIDO_BASE, false);
+      const base = await consultar(CAMPOS_PEDIDO_BASE, false, false);
       if (!base.error) {
         data = base.data;
         error = null;
@@ -402,7 +425,7 @@ export const pedidosRepository = {
     return data || [];
   },
 
-  async crearParaDueno({ sucursalId, unidades, fecha, observaciones }) {
+  async crearParaDueno({ sucursalId, unidades, fecha, observaciones, aceptaMulta = false }) {
     const sucursalIdNumerico = Number(sucursalId);
     const unidadesNumericas = Number(unidades);
     if (!Number.isInteger(sucursalIdNumerico) || sucursalIdNumerico <= 0) {
@@ -420,6 +443,7 @@ export const pedidosRepository = {
       p_unidades: unidadesNumericas,
       p_fecha: fecha,
       p_observaciones: observaciones?.trim() || null,
+      p_acepta_multa: aceptaMulta,
     });
     if (error) throw error;
     return data;
