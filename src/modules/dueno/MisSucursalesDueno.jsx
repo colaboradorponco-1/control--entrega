@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useArchivoPersonal } from '../../hooks/useArchivoPersonal';
 import { DURACION_BANNER_MS, useAutoDismiss } from '../../hooks/useAutoDismiss';
+import { useConfiguracionMultas } from '../../hooks/useConfiguracionMultas';
 import { authRepository } from '../../repositories/AuthRepository';
 import { TIPOS_ARCHIVO_PERSONAL } from '../../repositories/archivoPersonalRepository';
 import { pedidosRepository } from '../../repositories/pedidosRepository';
@@ -13,9 +14,10 @@ import { exportarAExcel } from '../../utils/exportUtils';
 import { obtenerEstimacionPedido } from '../../utils/estimacionPedido';
 import { stockCrudoActualSucursal } from '../../utils/inventarioSucursal';
 import {
+  calcularMultaPedido,
+  evaluarHorarioPedido,
   fechaHoyBolivia,
   fechaMananaBolivia,
-  puedeCrearPedidoHastaLas16,
 } from '../../utils/horarioPedidos';
 import { tipoDeAviso } from '../../utils/tipoAviso';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
@@ -24,11 +26,17 @@ import {
   ArrowLeft, LogOut, Sun, Moon, MapPin, Loader2, Crown, Send,
   Boxes, AlertCircle, Search, Plus, X, ShoppingCart, PackageCheck,
   History, ChevronDown, ChevronUp, Camera, Archive, ArchiveRestore,
-  Download, Copy, Clock, ChevronRight, FilterX, Truck, CheckCheck, Calendar, AlertTriangle, Eye, FileText, Video, Ban,
+  Download, Copy, Clock, ChevronLeft, ChevronRight, FilterX, Truck, CheckCheck, Calendar, AlertTriangle, Eye, FileText, Video, Ban,
 } from 'lucide-react';
 
 const ESTADOS_PROGRESO = ['PENDIENTE', 'APROBADO', 'EN_PREPARACION', 'LISTO', 'RECOGIDO', 'ENTREGADO'];
 const ESTADOS_FINALES = ['ENTREGADO', 'CANCELADO', 'RECHAZADO'];
+const tieneMultaPedidoPendiente = (pedido) => (
+  pedido?.es_pedido_tardio === true
+  && Number(pedido.monto_multa) > 0
+  && (pedido.multa_pago_id === null || pedido.multa_pago_id === undefined)
+  && !pedido.multa_excluida_en
+);
 const AREAS_REVISION = [
   { campo: 'area_atencion_cliente', nombre: 'Atención al cliente', color: 'bg-blue-500/10 text-blue-500' },
   { campo: 'area_personal', nombre: 'Personal', color: 'bg-purple-500/10 text-purple-500' },
@@ -109,6 +117,7 @@ export default function MisSucursalesDueno() {
   const [inventariosRosticeroSucursal, setInventariosRosticeroSucursal] = useState({});
   const [mostrarPedido, setMostrarPedido] = useState(false);
   const [enviandoPedido, setEnviandoPedido] = useState(false);
+  const [aceptaMultaPedido, setAceptaMultaPedido] = useState(false);
   const [formPedido, setFormPedido] = useState({
     sucursal_id: '',
     unidades: '',
@@ -139,6 +148,12 @@ export default function MisSucursalesDueno() {
   const archivoPersonal = useArchivoPersonal(TIPOS_ARCHIVO_PERSONAL.PEDIDOS);
   const { ids: pedidosArchivadosIds, cargando: cargandoArchivoPersonal } = archivoPersonal;
   const pedidoAvisoProcesado = useRef(null);
+  const {
+    configuracion: configuracionMultas,
+    error: errorConfiguracionMultas,
+    cargando: cargandoConfiguracionMultas,
+    ahoraServidor,
+  } = useConfiguracionMultas();
 
   // ─── Revisiones y Multas (notificaciones del admin/superadministrador) ──────
   const [duenoId, setDuenoId] = useState(undefined);
@@ -230,14 +245,16 @@ export default function MisSucursalesDueno() {
     try {
       if (!silencioso) setCargando(true);
       setError(null);
-      const todos = await pedidosRepository.listar();
+      const todos = await pedidosRepository.listar({
+        incluirMultasPendientes: perfil?.roles?.nombre === 'dueno',
+      });
       setPedidos(todos);
     } catch (err) {
       setError(err.message || 'No se pudieron cargar los pedidos');
     } finally {
       if (!silencioso) setCargando(false);
     }
-  }, [setError]);
+  }, [perfil, setError]);
 
   useEffect(() => {
     cargar();
@@ -354,13 +371,35 @@ export default function MisSucursalesDueno() {
   const sinVinculo = esDueño && duenoId === null;
   const hoy = fechaHoyBolivia();
   const fechaMinimaPedido = fechaMananaBolivia();
-  const horarioPedidosAbierto = puedeCrearPedidoHastaLas16(ahoraEstimacion);
+  const errorHorarioPedido = errorConfiguracionMultas
+    || (!cargandoConfiguracionMultas && !configuracionMultas
+      ? 'No se recibió la configuración de horario y multas.'
+      : '');
+  const reglaHorarioPedido = configuracionMultas
+    ? evaluarHorarioPedido(ahoraServidor, configuracionMultas.hora_cierre)
+    : null;
+  const horarioPedidosAbierto = Boolean(reglaHorarioPedido?.abierto && !errorHorarioPedido);
+  const multaPedido = configuracionMultas
+    ? calcularMultaPedido(
+      ahoraServidor,
+      configuracionMultas.monto_por_minuto,
+      configuracionMultas.tope_maximo_bs ?? 150,
+    )
+    : 0;
 
   // ─── Crear pedido ────────────────────────────────────────────────────────────
   const crearPedido = async (e) => {
     e.preventDefault();
-    if (!puedeCrearPedidoHastaLas16()) {
-      setError('El plazo para pedidos normales de hoy cerró a las 16:00, hora de Bolivia. Podrás registrar uno mañana.');
+    if (errorHorarioPedido || cargandoConfiguracionMultas || !reglaHorarioPedido) {
+      setError(errorHorarioPedido || 'No se pudo validar el horario del pedido.');
+      return;
+    }
+    if (!reglaHorarioPedido.abierto) {
+      setError(`El plazo para pedidos de hoy cerró a las ${configuracionMultas.hora_cierre}, hora de Bolivia.`);
+      return;
+    }
+    if (reglaHorarioPedido.tardio && !aceptaMultaPedido) {
+      setError(`Debes aceptar la multa estimada de Bs ${multaPedido.toFixed(2)} para registrar este pedido tardío.`);
       return;
     }
     const sucursalId = Number(formPedido.sucursal_id);
@@ -379,16 +418,21 @@ export default function MisSucursalesDueno() {
     }
     try {
       setEnviandoPedido(true);
-      await pedidosRepository.crearParaDueno({
+      const pedidoCreado = await pedidosRepository.crearParaDueno({
         sucursalId,
         unidades,
         fecha: formPedido.fecha,
         observaciones: formPedido.observaciones,
+        aceptaMulta: reglaHorarioPedido.tardio && aceptaMultaPedido,
       });
       setFormPedido({ sucursal_id: '', unidades: '', fecha: fechaMananaBolivia(), observaciones: '' });
+      setAceptaMultaPedido(false);
       setMostrarPedido(false);
       setError(null);
-      setMensaje('✓ Pedido enviado a la planta. Ya aparece en el seguimiento.');
+      const multaRegistrada = Number(pedidoCreado?.monto_multa);
+      setMensaje(reglaHorarioPedido.tardio && Number.isFinite(multaRegistrada) && multaRegistrada > 0
+        ? `✓ Pedido enviado. Multa pendiente registrada: Bs. ${multaRegistrada.toFixed(2)}.`
+        : '✓ Pedido enviado a la planta. Ya aparece en el seguimiento.');
       await cargar();
     } catch (err) {
       setError(err.message || 'No se pudo enviar el pedido');
@@ -407,6 +451,7 @@ export default function MisSucursalesDueno() {
     });
     setError(null);
     setMensaje('');
+    setAceptaMultaPedido(false);
     setMostrarPedido(true);
   };
 
@@ -438,6 +483,7 @@ export default function MisSucursalesDueno() {
   // ─── Abrir nuevo pedido vacío ─────────────────────────────────────────────────
   const abrirNuevoPedido = useCallback(async () => {
     setFormPedido({ sucursal_id: '', unidades: '', fecha: fechaMinimaPedido, observaciones: '' });
+    setAceptaMultaPedido(false);
     setError(null);
     setMensaje('');
     setMostrarPedido(true);
@@ -502,6 +548,15 @@ export default function MisSucursalesDueno() {
     const ordenados = [...base].sort(comparador);
     return orden.dir === 'asc' ? ordenados.reverse() : ordenados;
   }, [visibles, busqueda, filtroEstado, filtroSucursal, filtroDesde, filtroHasta, orden]);
+
+  const multasPedidosPendientes = useMemo(
+    () => pedidos.filter(tieneMultaPedidoPendiente),
+    [pedidos],
+  );
+  const saldoMultasPedidosPendiente = useMemo(
+    () => multasPedidosPendientes.reduce((total, pedido) => total + Number(pedido.monto_multa), 0),
+    [multasPedidosPendientes],
+  );
 
   useEffect(() => {
     const pedidoId = location.state?.pedidoId;
@@ -634,17 +689,33 @@ export default function MisSucursalesDueno() {
 
   // ─── Notificaciones push al dueño ───────────────────────────────────────────
   const pedidosAnterioresRef = useRef(new Map());
+  const pedidosInicializadosRef = useRef(false);
 
   useEffect(() => {
-    if (!('Notification' in window) || Notification.permission !== 'granted') return;
-    if (!pedidos.length) return;
-
+    if (cargando) return;
     const anteriores = pedidosAnterioresRef.current;
     const nuevos = new Map(pedidos.map((p) => [p.id, p]));
 
+    if (!pedidosInicializadosRef.current) {
+      pedidosAnterioresRef.current = nuevos;
+      pedidosInicializadosRef.current = true;
+      return;
+    }
+
+    const notificacionesDisponibles = 'Notification' in window
+      && Notification.permission === 'granted';
     for (const [id, pedido] of nuevos) {
       const anterior = anteriores.get(id);
-      if (!anterior) continue;
+      if (notificacionesDisponibles
+          && tieneMultaPedidoPendiente(pedido)
+          && (!anterior || !tieneMultaPedidoPendiente(anterior))) {
+        void new Notification('Multa pendiente por pedido', {
+          body: `Pedido #${id} para ${pedido.sucursales?.nombre || 'sucursal'}: Bs. ${Number(pedido.monto_multa).toFixed(2)} pendiente de pago.`,
+          icon: '/logo-192.png',
+        });
+      }
+
+      if (!anterior || !notificacionesDisponibles) continue;
 
       // Pedido recién entregado
       if (anterior.estado !== 'ENTREGADO' && pedido.estado === 'ENTREGADO') {
@@ -666,71 +737,38 @@ export default function MisSucursalesDueno() {
     }
 
     pedidosAnterioresRef.current = nuevos;
-  }, [pedidos]);
+  }, [cargando, pedidos]);
   const [vistaCalendario, setVistaCalendario] = useState(false);
   const [vistaPanel, setVistaPanel] = useState(
     () => ['inventario', 'revisiones'].includes(location.state?.seccionInicial)
       ? location.state.seccionInicial
       : 'pedidos',
   );
-  const calendarioMes = useMemo(() => {
+  const [mesCalendario, setMesCalendario] = useState(() => {
     const ahora = new Date();
-    const año = ahora.getFullYear();
-    const mes = ahora.getMonth();
+    return new Date(ahora.getFullYear(), ahora.getMonth(), 1);
+  });
+  const calendarioMes = useMemo(() => {
+    const año = mesCalendario.getFullYear();
+    const mes = mesCalendario.getMonth();
     const primerDia = new Date(año, mes, 1);
     const ultimoDia = new Date(año, mes + 1, 0);
     const dias = [];
     for (let i = 0; i < primerDia.getDay(); i++) {
-      dias.push(null);
+      dias.push({ vacio: true, fecha: `vacio-${año}-${mes}-${i}` });
     }
     for (let d = 1; d <= ultimoDia.getDate(); d++) {
       const fechaStr = `${año}-${String(mes + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const pedidosDelDia = visibles.filter((p) => p.fecha === fechaStr);
+      const pedidosDelDia = visibles.filter((p) => (
+        (p.fecha || p.creado_en?.slice(0, 10)) === fechaStr
+      ));
       dias.push({ dia: d, fecha: fechaStr, pedidos: pedidosDelDia });
     }
     return { año, mes, dias, nombreMes: primerDia.toLocaleString('es-BO', { month: 'long', year: 'numeric' }) };
-  }, [visibles]);
+  }, [mesCalendario, visibles]);
 
   // ─── Dashboard personalizable (widgets) ─────────────────────────────────────
   // (pendiente de implementar UI de reordenamiento)
-
-  // ─── Multi-idioma (español/inglés) ─────────────────────────────────────────
-  const [idioma, setIdioma] = useState(() => localStorage.getItem('dueno-idioma') || 'es');
-  useEffect(() => {
-    localStorage.setItem('dueno-idioma', idioma);
-  }, [idioma]);
-
-  const t = useCallback((clave) => {
-    const diccionario = {
-      es: {
-        titulo: 'Mis Sucursales',
-        pedidos: 'Pedidos',
-        unidades: 'Unidades',
-        kilos: 'Kilos',
-        pendientes: 'Pendientes',
-        crearPedido: 'Crear pedido',
-        buscar: 'Buscar por número o sucursal',
-        sinPedidos: 'Sin pedidos para mostrar',
-        exportar: 'Exportar Excel',
-        archivados: 'Ver archivados',
-        activos: 'Ver activos',
-      },
-      en: {
-        titulo: 'My Branches',
-        pedidos: 'Orders',
-        unidades: 'Units',
-        kilos: 'Kilos',
-        pendientes: 'Pending',
-        crearPedido: 'New order',
-        buscar: 'Search by number or branch',
-        sinPedidos: 'No orders to show',
-        exportar: 'Export Excel',
-        archivados: 'View archived',
-        activos: 'View active',
-      },
-    };
-    return diccionario[idioma]?.[clave] || clave;
-  }, [idioma]);
 
   const hayFiltros = filtroEstado !== 'TODOS' || filtroSucursal !== 'TODAS' || filtroDesde || filtroHasta || busqueda;
   const limpiarFiltros = () => {
@@ -739,6 +777,14 @@ export default function MisSucursalesDueno() {
     setFiltroDesde('');
     setFiltroHasta('');
     setBusqueda('');
+  };
+  const seleccionarFechaCalendario = (fecha) => {
+    setFiltroDesde(fecha);
+    setFiltroHasta(fecha);
+    setFiltroEstado('TODOS');
+    setFiltroSucursal('TODAS');
+    setBusqueda('');
+    setExpandidoId(null);
   };
 
   // ─── Ordenamiento por cabecera ────────────────────────────────────────────────
@@ -804,6 +850,254 @@ export default function MisSucursalesDueno() {
     exportarAExcel(filas, `pedidos-${sufijo}-${new Date().toISOString().slice(0, 10)}`);
   };
 
+  const renderPedidoMovil = (p) => {
+    const atrasado = p.fecha && p.fecha < hoy && !ESTADOS_FINALES.includes(p.estado);
+    const enPreparacion = p.estado === 'EN_PREPARACION';
+    const muestraEstimacion = ['EN_PREPARACION', 'RECOGIDO'].includes(p.estado);
+    const estimacion = muestraEstimacion
+      ? obtenerEstimacionPedido(p, ahoraEstimacion)
+      : null;
+
+    return (
+      <article
+        key={p.id}
+        id={`pedido-movil-${p.id}`}
+        className={`rounded-2xl border p-4 ${card} ${
+          atrasado ? darkMode ? 'border-red-500/30 bg-red-950/10' : 'border-red-200 bg-red-50/50' : ''
+        }`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className={`font-black ${strong}`}>Pedido #{p.id}</p>
+            <p className={`mt-1 break-words text-sm font-semibold ${normal}`}>{p.sucursales?.nombre || 'Sucursal'}</p>
+            {p.emergencia && (
+              <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-bold text-red-500">
+                <AlertTriangle size={11} /> Emergencia
+              </span>
+            )}
+          </div>
+          <span className={`shrink-0 rounded-full px-2 py-1 text-[11px] font-bold ${
+            p.estado === 'ENTREGADO' ? 'bg-emerald-500/10 text-emerald-500'
+            : p.estado === 'CANCELADO' ? 'bg-red-500/10 text-red-500'
+            : p.estado === 'RECHAZADO' ? 'bg-rose-500/10 text-rose-500'
+            : 'bg-amber-500/10 text-amber-500'
+          }`}>
+            {ETIQUETA_ESTADO[p.estado] || p.estado}
+          </span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <div className={`rounded-xl p-3 ${darkMode ? 'bg-slate-950/60' : 'bg-gray-50'}`}>
+            <p className={`text-[10px] font-bold uppercase tracking-wide ${muted}`}>Fecha requerida</p>
+            <p className={`mt-1 text-sm font-semibold ${atrasado ? 'text-red-500' : normal}`}>
+              {p.fecha ? new Date(`${p.fecha}T12:00:00`).toLocaleDateString('es-BO') : '—'}
+              {atrasado && <Clock size={12} className="ml-1 inline" aria-label="Fecha vencida" />}
+            </p>
+          </div>
+          <div className={`rounded-xl p-3 ${darkMode ? 'bg-slate-950/60' : 'bg-gray-50'}`}>
+            <p className={`text-[10px] font-bold uppercase tracking-wide ${muted}`}>Unidades</p>
+            <p className={`mt-1 text-sm font-semibold ${normal}`}>{p.unidades}</p>
+          </div>
+          <div className={`rounded-xl p-3 ${darkMode ? 'bg-slate-950/60' : 'bg-gray-50'}`}>
+            <p className={`text-[10px] font-bold uppercase tracking-wide ${muted}`}>Kilos despachados</p>
+            <p className={`mt-1 text-sm font-semibold ${normal}`}>
+              {p.kilos_despachados ? `${parseFloat(p.kilos_despachados).toFixed(1)} kg` : '—'}
+            </p>
+          </div>
+          {p.creado_en && (
+            <div className={`rounded-xl p-3 ${darkMode ? 'bg-slate-950/60' : 'bg-gray-50'}`}>
+              <p className={`text-[10px] font-bold uppercase tracking-wide ${muted}`}>Creado</p>
+              <p className={`mt-1 text-xs font-semibold ${normal}`}>
+                {new Date(p.creado_en).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' })}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {p.estado !== 'CANCELADO' && p.estado !== 'RECHAZADO' && (
+          <div className="mt-3 flex gap-1" aria-label={`Avance: ${ETIQUETA_ESTADO[p.estado] || p.estado}`}>
+            {ESTADOS_PROGRESO.map((estado, i) => (
+              <span
+                key={estado}
+                className={`h-1.5 flex-1 rounded-full ${
+                  i <= ESTADOS_PROGRESO.indexOf(p.estado) ? 'bg-emerald-500'
+                  : darkMode ? 'bg-slate-700' : 'bg-gray-200'
+                }`}
+              />
+            ))}
+          </div>
+        )}
+
+        {tieneMultaPedidoPendiente(p) && (
+          <p className="mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs font-bold text-amber-600 dark:text-amber-300">
+            Multa pendiente · Bs. {Number(p.monto_multa).toFixed(2)}
+          </p>
+        )}
+
+        {muestraEstimacion && (
+          <div className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
+            enPreparacion
+              ? `border-blue-500/25 bg-blue-500/10 ${darkMode ? 'text-blue-300' : 'text-blue-800'}`
+              : `border-cyan-500/25 bg-cyan-500/10 ${darkMode ? 'text-cyan-300' : 'text-cyan-800'}`
+          }`}>
+            <p className="flex items-start gap-2 font-semibold">
+              {enPreparacion ? <PackageCheck size={14} className="mt-0.5 shrink-0" /> : <Truck size={14} className="mt-0.5 shrink-0" />}
+              <span>
+                {estimacion
+                  ? estimacion.vencida
+                    ? `Se cumplió la hora estimada (${estimacion.hora})`
+                    : `${enPreparacion ? 'Planta estima que estará listo' : 'Llega aproximadamente'} en ${estimacion.minutosRestantes} min · ${estimacion.hora}`
+                  : enPreparacion
+                    ? 'Planta aún no informó el tiempo estimado.'
+                    : 'Aún no se registró la hora estimada de llegada.'}
+              </span>
+            </p>
+            {estimacion?.vencida && (
+              <p className="mt-1 pl-6 text-[10px]">
+                {enPreparacion ? 'Planta puede actualizar la estimación o marcar el pedido listo.' : 'Puede haber demora.'}
+              </p>
+            )}
+          </div>
+        )}
+
+        {(p.estado === 'RECHAZADO' || p.estado === 'CANCELADO') && p.motivo_rechazo && (
+          <p className="mt-3 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-500">
+            Motivo: {p.motivo_rechazo}
+          </p>
+        )}
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setExpandidoId(expandidoId === p.id ? null : p.id)}
+            aria-expanded={expandidoId === p.id}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold ${input}`}
+          >
+            {expandidoId === p.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            {expandidoId === p.id ? 'Ocultar detalle' : 'Ver detalle'}
+          </button>
+          {esDueño && !sinVinculo && (
+            <>
+              {!verArchivadosPersonales && p.estado === 'PENDIENTE' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPedidoCancelacion(p);
+                    setMotivoCancelacion('');
+                  }}
+                  disabled={procesandoId === p.id || enviandoCancelacion}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-bold text-red-400 disabled:opacity-50"
+                >
+                  <Ban size={14} /> Cancelar
+                </button>
+              )}
+              {!verArchivadosPersonales && (
+                <button
+                  type="button"
+                  onClick={() => repetirPedido(p)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold ${input}`}
+                >
+                  <Copy size={14} /> Repetir
+                </button>
+              )}
+              {ESTADOS_FINALES.includes(p.estado) && (
+                <button
+                  type="button"
+                  onClick={() => archivarPedido(p)}
+                  disabled={procesandoId === p.id}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-50 ${input}`}
+                >
+                  {procesandoId === p.id
+                    ? <Loader2 size={14} className="animate-spin" />
+                    : verArchivadosPersonales ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+                  {verArchivadosPersonales ? 'Restaurar' : 'Archivar'}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+
+        {expandidoId === p.id && (
+          <div className={`mt-4 grid gap-4 border-t pt-4 ${darkMode ? 'border-slate-800' : 'border-gray-200'} sm:grid-cols-2`}>
+            <div>
+              <p className={`mb-2 flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider ${muted}`}>
+                <History size={12} /> Historial de estados
+              </p>
+              {p.historial_estado?.length ? (
+                <ol className="space-y-2">
+                  {p.historial_estado.map((ev) => (
+                    <li key={ev.id} className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                      <span className={`font-semibold ${strong}`}>{ETIQUETA_ESTADO[ev.estado] || ev.estado}</span>
+                      <span className={muted}>
+                        {ev.cambiado_en
+                          ? new Date(ev.cambiado_en).toLocaleString('es-BO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+                          : ''}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className={`text-xs ${muted}`}>Sin historial registrado.</p>
+              )}
+            </div>
+            <div>
+              <p className={`mb-2 flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider ${muted}`}>
+                <Camera size={12} /> Reporte de entrega
+              </p>
+              {p.reporte_entrega ? (
+                <div className={`space-y-2 text-xs ${normal}`}>
+                  {p.reporte_entrega.estado_producto && (
+                    <p>Estado del pollo: <span className={`font-bold ${strong}`}>
+                      {ETIQUETA_ESTADO_PRODUCTO[p.reporte_entrega.estado_producto] || p.reporte_entrega.estado_producto}
+                    </span></p>
+                  )}
+                  {p.reporte_entrega.observaciones_entrega && (
+                    <p className="break-words whitespace-pre-wrap">{p.reporte_entrega.observaciones_entrega}</p>
+                  )}
+                  {p.reporte_entrega.enviado_admin_en ? (
+                    <p className="text-emerald-500">Enviado al administrador</p>
+                  ) : (
+                    <p className="text-rose-500">Pendiente de enviar al administrador</p>
+                  )}
+                  {esDueño && !sinVinculo && !p.reporte_entrega.enviado_admin_en && (
+                    <button
+                      type="button"
+                      onClick={() => enviarReporteEntregaAlAdministrador(p.id)}
+                      disabled={enviandoReporteAdminId === p.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      {enviandoReporteAdminId === p.id
+                        ? <Loader2 size={14} className="animate-spin" />
+                        : <Send size={14} />}
+                      Enviar al administrador
+                    </button>
+                  )}
+                  {p.reporte_entrega.fotos_observaciones?.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {p.reporte_entrega.fotos_observaciones.map((ruta) => (
+                        <button
+                          key={ruta}
+                          type="button"
+                          onClick={() => verFoto(ruta)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-bold ${input}`}
+                        >
+                          <Camera size={12} /> Ver foto
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className={`text-xs ${muted}`}>La sucursal todavía no envió un reporte.</p>
+              )}
+            </div>
+          </div>
+        )}
+      </article>
+    );
+  };
+
   // ─── Render ───────────────────────────────────────────────────────────────────
   return (
     <div className={`min-h-screen ${darkMode ? 'bg-slate-950 text-slate-200' : 'bg-gray-50 text-gray-800'}`}>
@@ -811,7 +1105,7 @@ export default function MisSucursalesDueno() {
         <div className="max-w-7xl mx-auto px-4 md:px-6 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
           <div className="flex min-w-0 w-full sm:w-auto sm:flex-1 items-center gap-2">
             <Crown size={20} className="shrink-0 text-amber-500" />
-            <h1 className={`whitespace-nowrap text-base sm:text-lg font-black tracking-tight ${strong}`}>{t('titulo')}</h1>
+            <h1 className={`whitespace-nowrap text-base sm:text-lg font-black tracking-tight ${strong}`}>Mis Sucursales</h1>
           </div>
           <div className="flex w-full sm:w-auto flex-nowrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2">
           <button onClick={() => navigate('/panel')} className={`p-2.5 rounded-xl border transition ${input}`} aria-label="Volver al panel">
@@ -838,9 +1132,10 @@ export default function MisSucursalesDueno() {
               setVistaPanel('pedidos');
               setVistaCalendario((v) => !v);
             }}
-            className={`p-2.5 rounded-xl border transition ${input}`}
-            aria-label="Vista calendario"
-            title="Vista calendario"
+            className={`p-2.5 rounded-xl border transition ${vistaCalendario ? 'border-amber-500 bg-amber-500/10 text-amber-500' : input}`}
+            aria-label={vistaCalendario ? 'Ocultar calendario' : 'Mostrar calendario'}
+            aria-pressed={vistaCalendario}
+            title={vistaCalendario ? 'Ocultar calendario' : 'Mostrar calendario'}
           >
             <Calendar size={18} />
           </button>
@@ -851,15 +1146,6 @@ export default function MisSucursalesDueno() {
           >
             {darkMode ? <Sun size={18} /> : <Moon size={18} />}
           </button>
-          <select
-            value={idioma}
-            onChange={(e) => setIdioma(e.target.value)}
-            className={`p-2.5 rounded-xl border transition ${input} text-xs`}
-            aria-label="Idioma"
-          >
-            <option value="es">🇪🇸 ES</option>
-            <option value="en">🇺🇸 EN</option>
-          </select>
           <button onClick={() => authRepository.logout()} className={`p-2.5 rounded-xl border transition ${input}`} aria-label="Salir">
             <LogOut size={18} />
           </button>
@@ -1008,57 +1294,6 @@ export default function MisSucursalesDueno() {
           </div>
         )}
 
-        {/* ── Vista de calendario ── */}
-        {vistaPanel === 'pedidos' && vistaCalendario && (
-          <div className={`mb-6 rounded-2xl border p-4 ${card}`}>
-            <p className={`text-sm font-bold mb-4 ${strong}`}>
-              Calendario — {calendarioMes.nombreMes}
-            </p>
-            <div className="grid grid-cols-7 gap-1">
-              {['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'].map((d) => (
-                <div key={d} className={`text-center text-[10px] font-bold uppercase ${muted} py-1`}>{d}</div>
-              ))}
-              {calendarioMes.dias.map((dia, idx) => (
-                <div
-                  key={dia?.fecha || idx}
-                  className={`min-h-[60px] rounded-lg border p-1 ${
-                    dia === null
-                      ? 'border-transparent'
-                      : dia.pedidos.length > 0
-                        ? darkMode ? 'border-amber-500/30 bg-amber-950/20' : 'border-amber-200 bg-amber-50'
-                        : darkMode ? 'border-slate-800' : 'border-gray-200'
-                  }`}
-                >
-                  {dia && (
-                    <>
-                      <span className={`text-xs font-bold ${strong}`}>{dia.dia}</span>
-                      {dia.pedidos.length > 0 && (
-                        <div className="mt-0.5 space-y-0.5">
-                          {dia.pedidos.slice(0, 2).map((p) => (
-                            <div
-                              key={p.id}
-                              className={`text-[9px] truncate rounded px-1 ${
-                                p.estado === 'ENTREGADO' ? 'bg-emerald-500/20 text-emerald-500'
-                                : p.estado === 'CANCELADO' ? 'bg-red-500/20 text-red-500'
-                                : 'bg-amber-500/20 text-amber-500'
-                              }`}
-                            >
-                              #{p.id} {p.sucursales?.nombre?.slice(0, 8)}
-                            </div>
-                          ))}
-                          {dia.pedidos.length > 2 && (
-                            <span className={`text-[9px] ${muted}`}>+{dia.pedidos.length - 2} más</span>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         {/* ── Inventario de mis sucursales ── */}
         {vistaPanel === 'inventario' && sucursales.length > 0 && (
           <div className={`mb-6 rounded-2xl border p-4 ${card}`}>
@@ -1157,7 +1392,68 @@ export default function MisSucursalesDueno() {
 
         {/* ── Revisiones y Multas (notificaciones) ── */}
         {vistaPanel === 'revisiones' && (
-          <div className={`mb-6 rounded-2xl border p-4 ${card}`}>
+          <div className="mb-6 grid items-start gap-4 md:grid-cols-2">
+          <section className={`rounded-2xl border p-4 ${card}`}>
+            <header className="mb-4">
+              <p className={`text-sm font-bold ${strong}`}>Multas de pedidos</p>
+              <p className={`mt-1 text-xs ${muted}`}>
+                Los pedidos tardíos pendientes de pago aparecen aquí.
+              </p>
+            </header>
+            {cargando ? (
+              <div className={`flex items-center gap-2 py-4 text-sm ${muted}`}>
+                <Loader2 size={16} className="animate-spin text-amber-500" />
+                Cargando multas...
+              </div>
+            ) : multasPedidosPendientes.length === 0 ? (
+              <p className={`py-4 text-center text-sm ${muted}`}>
+                No tienes multas de pedidos pendientes.
+              </p>
+            ) : (
+              <>
+                <div className={`mb-3 rounded-xl border p-3 ${
+                  darkMode
+                    ? 'border-amber-500/40 bg-amber-950/30 text-amber-100'
+                    : 'border-amber-300 bg-amber-50 text-amber-950'
+                }`}>
+                  <p className="text-sm font-bold">
+                    Saldo pendiente: Bs. {saldoMultasPedidosPendiente.toFixed(2)}
+                  </p>
+                  <p className="mt-1 text-xs">
+                    {multasPedidosPendientes.length} pedido(s). Se quitarán de pendientes cuando el superadministrador registre el pago.
+                  </p>
+                </div>
+                <div className="max-h-80 space-y-2 overflow-y-auto">
+                  {multasPedidosPendientes.map((pedido) => (
+                    <div
+                      key={pedido.id}
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 ${
+                        darkMode ? 'border-slate-800' : 'border-gray-200'
+                      }`}
+                    >
+                      <div>
+                        <p className={`text-sm font-bold ${strong}`}>
+                          Pedido #{pedido.id}
+                          {pedido.emergencia ? ' · Emergencia' : ''}
+                        </p>
+                        <p className={`mt-0.5 text-xs ${muted}`}>
+                          {pedido.sucursales?.nombre || 'Sucursal'}
+                          {pedido.minutos_retraso
+                            ? ` · ${pedido.minutos_retraso} min de retraso`
+                            : ''}
+                        </p>
+                      </div>
+                      <p className="whitespace-nowrap text-sm font-black text-amber-600 dark:text-amber-300">
+                        Bs. {Number(pedido.monto_multa).toFixed(2)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+
+          <section className={`rounded-2xl border p-4 ${card}`}>
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <AlertTriangle size={18} className="text-amber-500" />
@@ -1230,7 +1526,8 @@ export default function MisSucursalesDueno() {
               ))}
             </div>
           )}
-        </div>
+          </section>
+          </div>
         )}
 
         {/* ── Modal de revisión ── */}
@@ -1400,11 +1697,41 @@ export default function MisSucursalesDueno() {
                     className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm normal-case ${input}`}
                   />
                   <span className="mt-1.5 block text-[11px] normal-case">
-                    {horarioPedidosAbierto
-                      ? 'Puedes registrar pedidos hasta las 16:00, hora de Bolivia, para entrega desde mañana.'
-                      : 'El registro de pedidos cerró hoy a las 16:00, hora de Bolivia. Podrás registrar pedidos mañana.'}
+                    {errorHorarioPedido
+                      ? errorHorarioPedido
+                      : cargandoConfiguracionMultas
+                        ? 'Verificando el horario del servidor...'
+                        : !horarioPedidosAbierto
+                          ? `El plazo para pedidos de hoy cerró a las ${configuracionMultas?.hora_cierre || 'hora configurada'}, hora de Bolivia.`
+                          : reglaHorarioPedido?.tardio
+                            ? `Pedido fuera de horario regular. Puedes enviarlo hasta las ${configuracionMultas.hora_cierre} con la multa correspondiente.`
+                            : `Puedes registrar pedidos sin recargo hasta las 16:00, hora de Bolivia. Después, se aceptan hasta las ${configuracionMultas.hora_cierre} con recargo.`}
                   </span>
                 </label>
+
+                {reglaHorarioPedido?.tardio && horarioPedidosAbierto && (
+                  <div className={`rounded-xl border p-3 ${
+                    darkMode
+                      ? 'border-amber-500/40 bg-amber-950/30 text-amber-200'
+                      : 'border-amber-200 bg-amber-50 text-amber-900'
+                  }`}>
+                    <p className="text-sm font-bold">
+                      Pedido fuera de horario. Multa estimada: Bs {multaPedido.toFixed(2)}.
+                    </p>
+                    <p className="mt-1 text-xs">
+                      El monto definitivo se calculará en el servidor al registrar el pedido.
+                    </p>
+                    <label className="mt-3 flex cursor-pointer items-start gap-2 text-xs font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={aceptaMultaPedido}
+                        onChange={(event) => setAceptaMultaPedido(event.target.checked)}
+                        className="mt-0.5 accent-amber-600"
+                      />
+                      <span>Acepto la multa estimada para este pedido.</span>
+                    </label>
+                  </div>
+                )}
 
                 {/* Observaciones */}
                 <label className={`block text-xs font-semibold uppercase tracking-wider ${muted}`}>
@@ -1427,13 +1754,25 @@ export default function MisSucursalesDueno() {
                   </button>
                   <button
                     type="submit"
-                    disabled={enviandoPedido || !horarioPedidosAbierto}
+                    disabled={
+                      enviandoPedido
+                      || cargandoConfiguracionMultas
+                      || Boolean(errorHorarioPedido)
+                      || !horarioPedidosAbierto
+                      || (Boolean(reglaHorarioPedido?.tardio) && !aceptaMultaPedido)
+                    }
                     className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-purple-700 disabled:opacity-60"
                   >
                     {enviandoPedido
                       ? <Loader2 size={16} className="animate-spin" />
                       : <ShoppingCart size={16} />}
-                    {horarioPedidosAbierto ? 'Enviar pedido' : 'Pedidos cerrados por hoy'}
+                    {cargandoConfiguracionMultas
+                      ? 'Verificando horario...'
+                      : !horarioPedidosAbierto
+                        ? 'Pedidos cerrados por hoy'
+                        : reglaHorarioPedido?.tardio
+                          ? aceptaMultaPedido ? 'Aceptar multa y enviar' : 'Acepta la multa para continuar'
+                          : 'Enviar pedido'}
                   </button>
                 </div>
               </form>
@@ -1458,11 +1797,25 @@ export default function MisSucursalesDueno() {
             {esDueño && !sinVinculo && (
               <button
                 onClick={abrirNuevoPedido}
-                disabled={!sucursales.length || !horarioPedidosAbierto}
-                title={!horarioPedidosAbierto ? 'Los pedidos normales se reciben hasta las 16:00, hora de Bolivia.' : undefined}
+                disabled={
+                  !sucursales.length
+                  || cargandoConfiguracionMultas
+                  || Boolean(errorHorarioPedido)
+                  || !horarioPedidosAbierto
+                }
+                title={errorHorarioPedido
+                  || (!horarioPedidosAbierto
+                    ? `Los pedidos se reciben hasta las ${configuracionMultas?.hora_cierre || 'hora configurada'}, hora de Bolivia.`
+                    : undefined)}
                 className="flex w-full sm:w-auto justify-center items-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Plus size={17} /> {horarioPedidosAbierto ? 'Crear pedido' : 'Pedidos cerrados'}
+                <Plus size={17} /> {cargandoConfiguracionMultas
+                  ? 'Verificando horario...'
+                  : errorHorarioPedido
+                    ? 'Horario no disponible'
+                    : horarioPedidosAbierto
+                      ? 'Crear pedido'
+                      : 'Pedidos cerrados'}
               </button>
             )}
           </div>
@@ -1563,7 +1916,88 @@ export default function MisSucursalesDueno() {
         )}
 
         {/* ── Tabla ── */}
-        {vistaPanel === 'pedidos' && (cargando ? (
+        {vistaPanel === 'pedidos' && (
+          <div className={vistaCalendario ? 'grid items-start gap-4 xl:grid-cols-[280px_minmax(0,1fr)]' : ''}>
+            {vistaCalendario && (
+              <aside className={`rounded-2xl border p-3 ${card}`}>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <p className={`text-sm font-bold capitalize ${strong}`}>{calendarioMes.nombreMes}</p>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setMesCalendario((actual) => new Date(actual.getFullYear(), actual.getMonth() - 1, 1))}
+                      className={`rounded-lg border p-1.5 transition ${input}`}
+                      aria-label="Mes anterior"
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMesCalendario((actual) => new Date(actual.getFullYear(), actual.getMonth() + 1, 1))}
+                      className={`rounded-lg border p-1.5 transition ${input}`}
+                      aria-label="Mes siguiente"
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-7 gap-1">
+                  {['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá'].map((dia) => (
+                    <span key={dia} className={`py-1 text-center text-[10px] font-bold uppercase ${muted}`}>{dia}</span>
+                  ))}
+                  {calendarioMes.dias.map((dia) => (
+                    dia.vacio ? (
+                      <span key={dia.fecha} className="h-9" />
+                    ) : (
+                      <button
+                        key={dia.fecha}
+                        type="button"
+                        onClick={() => seleccionarFechaCalendario(dia.fecha)}
+                        aria-label={`Ver ${dia.pedidos.length} pedidos del ${new Date(`${dia.fecha}T12:00:00`).toLocaleDateString('es-BO')}`}
+                        aria-pressed={filtroDesde === dia.fecha && filtroHasta === dia.fecha}
+                        className={`relative h-9 rounded-lg border text-xs font-semibold transition hover:border-amber-500 hover:bg-amber-500/10 ${
+                          filtroDesde === dia.fecha && filtroHasta === dia.fecha
+                            ? 'border-amber-500 bg-amber-500 text-white'
+                            : dia.pedidos.length > 0
+                              ? darkMode ? 'border-amber-500/30 bg-amber-950/20' : 'border-amber-200 bg-amber-50'
+                              : darkMode ? 'border-slate-800' : 'border-gray-200'
+                        }`}
+                      >
+                        {dia.dia}
+                        {dia.pedidos.length > 0 && (
+                          <span className={`absolute bottom-0 right-1 text-[8px] font-black ${
+                            filtroDesde === dia.fecha && filtroHasta === dia.fecha ? 'text-white' : 'text-amber-500'
+                          }`}>
+                            {dia.pedidos.length}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  ))}
+                </div>
+                <p className={`mt-3 text-[11px] ${muted}`}>El número pequeño indica pedidos. Selecciona una fecha para verlos.</p>
+              </aside>
+            )}
+            <section className="min-w-0">
+              {filtroDesde && filtroDesde === filtroHasta && (
+                <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 ${card}`}>
+                  <p className={`text-sm font-semibold ${strong}`}>
+                    Pedidos del {new Date(`${filtroDesde}T12:00:00`).toLocaleDateString('es-BO', {
+                      day: 'numeric',
+                      month: 'long',
+                      year: 'numeric',
+                    })}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={limpiarFiltros}
+                    className="text-xs font-bold text-amber-500 hover:underline"
+                  >
+                    Ver todos
+                  </button>
+                </div>
+              )}
+        {cargando ? (
           <div className="flex items-center justify-center gap-3 py-20">
             <Loader2 size={24} className="animate-spin text-amber-500" />
             <span className={muted}>Cargando...</span>
@@ -1586,24 +2020,28 @@ export default function MisSucursalesDueno() {
             )}
           </div>
         ) : (
-          <div className={`${card} border rounded-2xl overflow-x-auto`}>
-            <table className="w-full min-w-[1100px] text-sm">
+          <>
+          <div className="space-y-3 xl:hidden">
+            {filtrados.map(renderPedidoMovil)}
+          </div>
+          <div className={`hidden xl:block ${card} border rounded-2xl overflow-x-auto`}>
+            <table className="w-full table-fixed min-w-[1120px] text-sm">
               <thead className={tableHead}>
                 <tr>
                   {[
-                    { col: 'id', label: '#', align: 'left' },
-                    { col: null, label: 'Sucursal', align: 'left' },
-                    { col: 'fecha', label: 'Fecha requerida', align: 'left' },
-                    { col: 'unidades', label: 'Unidades', align: 'right' },
-                    { col: 'kilos', label: 'Kilos', align: 'right' },
-                    { col: 'estado', label: 'Estado', align: 'left' },
-                    { col: null, label: 'Reporte de entrega', align: 'left' },
-                    { col: null, label: 'Acciones', align: 'left' },
-                  ].map(({ col, label, align }) => (
+                    { col: 'id', label: '#', align: 'left', width: 'w-[10%]' },
+                    { col: null, label: 'Sucursal', align: 'left', width: 'w-[12%]' },
+                    { col: 'fecha', label: 'Fecha requerida', align: 'left', width: 'w-[16%]' },
+                    { col: 'unidades', label: 'Unidades', align: 'right', width: 'w-[8%]' },
+                    { col: 'kilos', label: 'Kilos', align: 'right', width: 'w-[7%]' },
+                    { col: 'estado', label: 'Estado', align: 'left', width: 'w-[18%]' },
+                    { col: null, label: 'Reporte de entrega', align: 'left', width: 'w-[14%]' },
+                    { col: null, label: 'Acciones', align: 'left', width: 'w-[15%]' },
+                  ].map(({ col, label, align, width }) => (
                     <th
                       key={label}
                       onClick={col ? () => toggleOrden(col) : undefined}
-                      className={`whitespace-nowrap px-4 py-3 font-black text-xs uppercase tracking-wider ${muted} text-${align} ${col ? 'cursor-pointer select-none hover:text-amber-500' : ''}`}
+                      className={`${width} whitespace-nowrap px-3 py-3 font-black text-xs uppercase tracking-wider ${muted} text-${align} ${col ? 'cursor-pointer select-none hover:text-amber-500' : ''}`}
                     >
                       <span className="inline-flex items-center gap-1">
                         {label}
@@ -1619,7 +2057,7 @@ export default function MisSucursalesDueno() {
                   return (
                     <Fragment key={p.id}>
                       <tr id={`pedido-${p.id}`} className={`border-t border-inherit ${rowHover} ${atrasado ? (darkMode ? 'bg-red-950/10' : 'bg-red-50/50') : ''}`}>
-                        <td className={`min-w-[112px] whitespace-nowrap px-4 py-3 font-bold ${normal}`}>
+                        <td className={`whitespace-nowrap px-3 py-3 font-bold ${normal}`}>
                           <div>{p.id}</div>
                           {p.emergencia && (
                             <span className="mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-bold text-red-500">
@@ -1627,25 +2065,25 @@ export default function MisSucursalesDueno() {
                             </span>
                           )}
                         </td>
-                        <td className={`whitespace-nowrap px-4 py-3 ${normal}`}>{p.sucursales?.nombre || '—'}</td>
-                        <td className={`px-4 py-3 ${atrasado ? 'text-red-500 font-semibold' : muted}`}>
+                        <td className={`px-3 py-3 break-words ${normal}`}>{p.sucursales?.nombre || '—'}</td>
+                        <td className={`px-3 py-3 ${atrasado ? 'text-red-500 font-semibold' : muted}`}>
                           <div>
                             <span className="inline-flex whitespace-nowrap items-center gap-1">
                               {p.fecha ? new Date(`${p.fecha}T12:00:00`).toLocaleDateString('es-BO') : '—'}
                               {atrasado && <Clock size={12} title="Fecha requerida vencida" />}
                             </span>
                             {p.creado_en && (
-                              <span className={`mt-1 block whitespace-nowrap text-[10px] font-normal ${muted}`}>
-                                Fecha de creación: {new Date(p.creado_en).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' })}
+                              <span className={`mt-1 block text-[10px] font-normal ${muted}`}>
+                                Creado: {new Date(p.creado_en).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' })}
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className={`px-4 py-3 text-right font-semibold ${normal}`}>{p.unidades}</td>
-                        <td className={`px-4 py-3 text-right font-semibold ${normal}`}>
+                        <td className={`px-3 py-3 text-right font-semibold ${normal}`}>{p.unidades}</td>
+                        <td className={`px-3 py-3 text-right font-semibold ${normal}`}>
                           {p.kilos_despachados ? parseFloat(p.kilos_despachados).toFixed(1) : '—'}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-3">
                           <div className="space-y-1.5">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
@@ -1672,20 +2110,25 @@ export default function MisSucursalesDueno() {
                                 ))}
                               </div>
                             )}
+                            {tieneMultaPedidoPendiente(p) && (
+                              <span className="inline-flex max-w-full rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold whitespace-nowrap text-amber-600 dark:text-amber-300">
+                                Multa pendiente · Bs. {Number(p.monto_multa).toFixed(2)}
+                              </span>
+                            )}
                             {['EN_PREPARACION', 'RECOGIDO'].includes(p.estado) && (() => {
                               const estimacion = obtenerEstimacionPedido(p, ahoraEstimacion);
                               const enPreparacion = p.estado === 'EN_PREPARACION';
                               return (
-                                <div className={`rounded-lg border px-2.5 py-2 text-[11px] ${
+                                <div className={`w-full max-w-[220px] rounded-lg border px-2.5 py-2 text-[11px] ${
                                   enPreparacion
                                     ? `border-blue-500/25 bg-blue-500/10 ${darkMode ? 'text-blue-300' : 'text-blue-800'}`
                                     : `border-cyan-500/25 bg-cyan-500/10 ${darkMode ? 'text-cyan-300' : 'text-cyan-800'}`
                                 }`}>
-                                  <p className="flex items-start gap-1.5 font-bold">
+                                  <p className="flex items-start gap-1.5 font-bold break-normal">
                                     {enPreparacion
                                       ? <PackageCheck size={14} className="mt-0.5 shrink-0" />
                                       : <Truck size={14} className="mt-0.5 shrink-0" />}
-                                    <span>
+                                    <span className="min-w-0">
                                       {estimacion
                                         ? estimacion.vencida
                                           ? `Se cumplió la hora estimada (${estimacion.hora})`
@@ -1710,7 +2153,7 @@ export default function MisSucursalesDueno() {
                             )}
                           </div>
                         </td>
-                        <td className={`px-4 py-3 text-xs ${muted}`}>
+                        <td className={`px-3 py-3 text-xs ${muted}`}>
                           <div className="space-y-1">
                             {p.reporte_entrega?.estado_producto && (
                               <span className="block font-bold text-emerald-500">
@@ -1746,7 +2189,7 @@ export default function MisSucursalesDueno() {
                             </button>
                           </div>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-3">
                           {esDueño && !sinVinculo && (
                             <div className="flex flex-wrap gap-1.5">
                               {!verArchivadosPersonales && p.estado === 'PENDIENTE' && (
@@ -1876,7 +2319,11 @@ export default function MisSucursalesDueno() {
               </tbody>
             </table>
           </div>
-        ))}
+          </>
+        )}
+            </section>
+          </div>
+        )}
       </div>
 
       {/* ── Lightbox foto ── */}
