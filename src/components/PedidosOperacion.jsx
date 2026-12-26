@@ -1047,7 +1047,7 @@ export default function PedidosProduccion({
               ) : resumenPorCompletar.length === 0 ? (
                 <p className={`text-sm ${muted}`}>No hay pedidos por completar.</p>
               ) : (
-                <div className="grid gap-2">
+                <div className="flex gap-2 overflow-x-auto pb-1 md:grid md:gap-2">
                   {resumenPorCompletar.map((resumen) => {
                     const pedidosPreparacion = obtenerPedidosEnPreparacion(resumen);
                     return (
@@ -1058,7 +1058,7 @@ export default function PedidosProduccion({
                           setResumenSeleccionadoFecha(resumen.fecha);
                         }}
                         aria-label={`Ver detalle de ${resumen.totalUnidades} unidades por completar para ${formatearFechaPedido(resumen.fecha)}${pedidosPreparacion.length ? `; ${pedidosPreparacion.length} pedidos en preparación disponibles para estimar` : ''}`}
-                        className={`w-full rounded-lg border border-l-4 p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 ${
+                        className={`w-full min-w-[240px] shrink-0 rounded-lg border border-l-4 p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 md:min-w-0 ${
                           darkMode
                             ? 'border-blue-500/40 border-l-blue-400 bg-blue-500/10 hover:bg-blue-500/20 focus-visible:ring-blue-400'
                             : 'border-blue-300 border-l-blue-600 bg-blue-100 hover:bg-blue-200 focus-visible:ring-blue-500'
@@ -1224,7 +1224,7 @@ export default function PedidosProduccion({
                             </div>
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className={`${compactoPlanta ? 'text-[13px]' : 'text-sm'} font-bold ${strong}`}>{p.sucursales?.nombre || 'Sucursal'}</span>
+                                <span className={`${compactoPlanta ? 'text-[13px]' : 'text-sm'} min-w-0 break-words font-bold ${strong}`}>{p.sucursales?.nombre || 'Sucursal'}</span>
                                 {p.sucursales?.sector && (
                                   <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md border ${BADGE[estado]}`}>
                                     {p.sucursales.sector}
