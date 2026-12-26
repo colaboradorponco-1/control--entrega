@@ -3,6 +3,14 @@ import { evidenciasRepository } from './evidenciasRepository';
 import { esColumnaFaltante } from './columnaFalta';
 import { fechaHoyBolivia } from '../utils/horarioPedidos';
 
+const errorSupabaseReadable = (error, fallback) => {
+  if (!error) return new Error(fallback);
+  const detalle = [error.message, error.details, error.hint]
+    .filter((texto) => typeof texto === 'string' && texto.trim())
+    .join(' · ');
+  return new Error(detalle || fallback);
+};
+
 const CAMPOS_PEDIDO_BASE = `
   id,
   sucursal_id,
@@ -472,7 +480,7 @@ export const pedidosRepository = {
       p_estado_producto: estadoProducto || null,
       p_fotos: rutas,
     });
-    if (error) throw error;
+    if (error) throw errorSupabaseReadable(error, 'No se pudo marcar el pedido en camino.');
     return data;
   },
 
@@ -576,7 +584,7 @@ export const pedidosRepository = {
       p_observaciones: observaciones?.trim() || null,
       p_fotos_extra: rutasExtra,
     });
-    if (error) throw error;
+    if (error) throw errorSupabaseReadable(error, 'No se pudo marcar el pedido en camino.');
     return data;
   },
 
@@ -610,7 +618,7 @@ export const pedidosRepository = {
         p_observaciones: observaciones?.trim() || null,
         p_fotos_extra: rutasExtra,
       });
-      if (error) throw error;
+      if (error) throw errorSupabaseReadable(error, 'No se pudo marcar el lote en camino.');
       resultados.push(data);
     }
     return resultados;

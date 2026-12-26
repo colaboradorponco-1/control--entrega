@@ -78,7 +78,8 @@ BEGIN
     entregado_por_nombre, observaciones, despachado_por, pedido_id,
     fotos_extra
   ) VALUES (
-    CURRENT_DATE, v_kilos_equivalentes, p_unidades, v_sucursal, 'PENDIENTE',
+    (clock_timestamp() AT TIME ZONE 'America/La_Paz')::date,
+    v_kilos_equivalentes, p_unidades, v_sucursal, 'PENDIENTE',
     0, 'Flota interna / planta', p_foto_url, p_firma_url,
     btrim(p_entregado_por), p_observaciones, v_perfil, p_pedido_id,
     public.validar_fotos_extra(p_fotos_extra, 'pedido-' || p_pedido_id || '/')
