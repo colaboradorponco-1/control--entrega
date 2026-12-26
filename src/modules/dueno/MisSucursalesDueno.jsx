@@ -18,6 +18,8 @@ import {
   evaluarHorarioPedido,
   fechaHoyBolivia,
   fechaMananaBolivia,
+  pedidoAplicaReglaMañana,
+  pedidoEsFechaFuturaPosterior,
 } from '../../utils/horarioPedidos';
 import { tipoDeAviso } from '../../utils/tipoAviso';
 import PanelNotificaciones from '../../components/PanelNotificaciones';
@@ -386,21 +388,17 @@ export default function MisSucursalesDueno() {
       configuracionMultas.tope_maximo_bs ?? 150,
     )
     : 0;
+  const esPedidoParaMañana = pedidoAplicaReglaMañana(formPedido.fecha, ahoraServidor);
+  const esPedidoFechaFutura = pedidoEsFechaFuturaPosterior(formPedido.fecha, ahoraServidor);
 
   // ─── Crear pedido ────────────────────────────────────────────────────────────
   const crearPedido = async (e) => {
     e.preventDefault();
     if (errorHorarioPedido || cargandoConfiguracionMultas || !reglaHorarioPedido) {
-      setError(errorHorarioPedido || 'No se pudo validar el horario del pedido.');
-      return;
-    }
-    if (!reglaHorarioPedido.abierto) {
-      setError(`El plazo para pedidos de hoy cerró a las ${configuracionMultas.hora_cierre}, hora de Bolivia.`);
-      return;
-    }
-    if (reglaHorarioPedido.tardio && !aceptaMultaPedido) {
-      setError(`Debes aceptar la multa estimada de Bs ${multaPedido.toFixed(2)} para registrar este pedido tardío.`);
-      return;
+      if (!esPedidoFechaFutura) {
+        setError(errorHorarioPedido || 'No se pudo validar el horario del pedido.');
+        return;
+      }
     }
     const sucursalId = Number(formPedido.sucursal_id);
     const unidades = Number(formPedido.unidades);
@@ -416,6 +414,20 @@ export default function MisSucursalesDueno() {
       setError('La fecha requerida debe ser desde mañana en adelante.');
       return;
     }
+    if (esPedidoParaMañana) {
+      if (errorHorarioPedido || cargandoConfiguracionMultas || !reglaHorarioPedido) {
+        setError(errorHorarioPedido || 'No se pudo validar el horario del pedido.');
+        return;
+      }
+      if (!reglaHorarioPedido.abierto) {
+        setError(`El plazo para pedidos de mañana cerró a las ${configuracionMultas.hora_cierre}, hora de Bolivia.`);
+        return;
+      }
+      if (reglaHorarioPedido.tardio && !aceptaMultaPedido) {
+        setError(`Debes aceptar la multa estimada de Bs ${multaPedido.toFixed(2)} para registrar este pedido tardío.`);
+        return;
+      }
+    }
     try {
       setEnviandoPedido(true);
       const pedidoCreado = await pedidosRepository.crearParaDueno({
@@ -423,7 +435,7 @@ export default function MisSucursalesDueno() {
         unidades,
         fecha: formPedido.fecha,
         observaciones: formPedido.observaciones,
-        aceptaMulta: reglaHorarioPedido.tardio && aceptaMultaPedido,
+        aceptaMulta: esPedidoParaMañana && Boolean(reglaHorarioPedido?.tardio) && aceptaMultaPedido,
       });
       setFormPedido({ sucursal_id: '', unidades: '', fecha: fechaMananaBolivia(), observaciones: '' });
       setAceptaMultaPedido(false);
@@ -1697,26 +1709,30 @@ export default function MisSucursalesDueno() {
                     className={`mt-2 w-full rounded-xl border px-4 py-3 text-sm normal-case ${input}`}
                   />
                   <span className="mt-1.5 block text-[11px] normal-case">
-                    {errorHorarioPedido
-                      ? errorHorarioPedido
-                      : cargandoConfiguracionMultas
-                        ? 'Verificando el horario del servidor...'
-                        : !horarioPedidosAbierto
-                          ? `El plazo para pedidos de hoy cerró a las ${configuracionMultas?.hora_cierre || 'hora configurada'}, hora de Bolivia.`
-                          : reglaHorarioPedido?.tardio
-                            ? `Pedido fuera de horario regular. Puedes enviarlo hasta las ${configuracionMultas.hora_cierre} con la multa correspondiente.`
-                            : `Puedes registrar pedidos sin recargo hasta las 16:00, hora de Bolivia. Después, se aceptan hasta las ${configuracionMultas.hora_cierre} con recargo.`}
+                    {esPedidoFechaFutura
+                      ? 'Fecha futura posterior a mañana: la regla de recargo de mañana no aplica.'
+                      : esPedidoParaMañana
+                        ? errorHorarioPedido
+                          ? errorHorarioPedido
+                          : cargandoConfiguracionMultas
+                            ? 'Verificando el horario del servidor...'
+                            : !horarioPedidosAbierto
+                              ? `El plazo para pedidos de mañana cerró a las ${configuracionMultas?.hora_cierre || 'hora configurada'}, hora de Bolivia.`
+                              : reglaHorarioPedido?.tardio
+                                ? `Pedido para mañana fuera de horario regular. Puedes enviarlo hasta las ${configuracionMultas.hora_cierre} con la multa correspondiente.`
+                                : `Pedido para mañana sin recargo hasta las 16:00, hora de Bolivia. Después, se acepta hasta las ${configuracionMultas.hora_cierre} con recargo.`
+                        : 'Selecciona mañana o una fecha futura.'}
                   </span>
                 </label>
 
-                {reglaHorarioPedido?.tardio && horarioPedidosAbierto && (
+                {esPedidoParaMañana && reglaHorarioPedido?.tardio && horarioPedidosAbierto && (
                   <div className={`rounded-xl border p-3 ${
                     darkMode
                       ? 'border-amber-500/40 bg-amber-950/30 text-amber-200'
                       : 'border-amber-200 bg-amber-50 text-amber-900'
                   }`}>
                     <p className="text-sm font-bold">
-                      Pedido fuera de horario. Multa estimada: Bs {multaPedido.toFixed(2)}.
+                      Pedido para mañana fuera de horario. Multa estimada: Bs {multaPedido.toFixed(2)}.
                     </p>
                     <p className="mt-1 text-xs">
                       El monto definitivo se calculará en el servidor al registrar el pedido.
@@ -1756,23 +1772,27 @@ export default function MisSucursalesDueno() {
                     type="submit"
                     disabled={
                       enviandoPedido
-                      || cargandoConfiguracionMultas
-                      || Boolean(errorHorarioPedido)
-                      || !horarioPedidosAbierto
-                      || (Boolean(reglaHorarioPedido?.tardio) && !aceptaMultaPedido)
+                        || (esPedidoParaMañana && (
+                          cargandoConfiguracionMultas
+                          || Boolean(errorHorarioPedido)
+                          || !horarioPedidosAbierto
+                          || (Boolean(reglaHorarioPedido?.tardio) && !aceptaMultaPedido)
+                        ))
                     }
                     className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-purple-700 disabled:opacity-60"
                   >
                     {enviandoPedido
                       ? <Loader2 size={16} className="animate-spin" />
                       : <ShoppingCart size={16} />}
-                    {cargandoConfiguracionMultas
-                      ? 'Verificando horario...'
-                      : !horarioPedidosAbierto
-                        ? 'Pedidos cerrados por hoy'
-                        : reglaHorarioPedido?.tardio
-                          ? aceptaMultaPedido ? 'Aceptar multa y enviar' : 'Acepta la multa para continuar'
-                          : 'Enviar pedido'}
+                    {esPedidoParaMañana
+                      ? cargandoConfiguracionMultas
+                        ? 'Verificando horario...'
+                        : !horarioPedidosAbierto
+                          ? 'Pedidos de mañana cerrados'
+                          : reglaHorarioPedido?.tardio
+                            ? aceptaMultaPedido ? 'Aceptar multa y enviar' : 'Acepta la multa para continuar'
+                            : 'Enviar pedido'
+                      : 'Enviar pedido'}
                   </button>
                 </div>
               </form>
@@ -1799,23 +1819,11 @@ export default function MisSucursalesDueno() {
                 onClick={abrirNuevoPedido}
                 disabled={
                   !sucursales.length
-                  || cargandoConfiguracionMultas
-                  || Boolean(errorHorarioPedido)
-                  || !horarioPedidosAbierto
                 }
-                title={errorHorarioPedido
-                  || (!horarioPedidosAbierto
-                    ? `Los pedidos se reciben hasta las ${configuracionMultas?.hora_cierre || 'hora configurada'}, hora de Bolivia.`
-                    : undefined)}
+                title={!sucursales.length ? 'No tienes sucursales asignadas.' : undefined}
                 className="flex w-full sm:w-auto justify-center items-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Plus size={17} /> {cargandoConfiguracionMultas
-                  ? 'Verificando horario...'
-                  : errorHorarioPedido
-                    ? 'Horario no disponible'
-                    : horarioPedidosAbierto
-                      ? 'Crear pedido'
-                      : 'Pedidos cerrados'}
+                <Plus size={17} /> Crear pedido
               </button>
             )}
           </div>

@@ -149,7 +149,7 @@ export default function ConfiguracionMultasPedidos() {
           </div>
         </header>
 
-        <div className="grid items-start gap-5 xl:grid-cols-2">
+        <div className="grid items-start gap-5 2xl:grid-cols-2">
           <CobroMultasPendientes
             tipo="pedidos"
             titulo="Multas pendientes"

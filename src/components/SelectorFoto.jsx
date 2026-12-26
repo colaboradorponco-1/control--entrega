@@ -45,7 +45,10 @@ export default function SelectorFoto({
     e.target.value = '';
     if (!archivo) return;
 
-    if (!archivo.type.startsWith('image/')) {
+    if (
+      !(typeof archivo.type === 'string' && archivo.type.startsWith('image/'))
+      && (archivo.type || !/\.(avif|bmp|gif|heic|heif|jpe?g|png|webp)$/i.test(archivo.name || ''))
+    ) {
       onError?.('Ese archivo no es una imagen');
       return;
     }
@@ -109,7 +112,6 @@ export default function SelectorFoto({
         <p className={`mt-1.5 text-[11px] ${tenue}`}>{ayuda}</p>
       )}
 
-      {/* los dos archivos escondido, el de camara y el de galeria */}
       <input ref={inputCamara} type="file" accept="image/*" capture="environment" onChange={recibir} className="hidden" />
       <input ref={inputGaleria} type="file" accept="image/*" onChange={recibir} className="hidden" />
 
@@ -128,7 +130,10 @@ export default function SelectorFoto({
 
             <button
               type="button"
-              onClick={() => { setEligiendo(false); inputCamara.current?.click(); }}
+              onClick={() => {
+                inputCamara.current?.click();
+                setEligiendo(false);
+              }}
               className={`w-full flex items-center gap-3 px-4 py-4 text-left text-sm font-bold transition ${opciones}`}
             >
               <Camera size={20} />
@@ -137,7 +142,10 @@ export default function SelectorFoto({
 
             <button
               type="button"
-              onClick={() => { setEligiendo(false); inputGaleria.current?.click(); }}
+              onClick={() => {
+                inputGaleria.current?.click();
+                setEligiendo(false);
+              }}
               className={`w-full flex items-center gap-3 px-4 py-4 text-left text-sm font-bold transition ${opciones} border-t`}
             >
               <Images size={20} />

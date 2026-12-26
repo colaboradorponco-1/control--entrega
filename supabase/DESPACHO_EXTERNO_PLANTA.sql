@@ -497,9 +497,16 @@ DECLARE
   v_perfil_id INT;
 BEGIN
   IF auth.uid() IS NULL
-     OR public.get_user_rol() IS DISTINCT FROM 'despachador' THEN
-    RAISE EXCEPTION 'Solo el despachador puede consultar los pedidos excluidos de su bandeja.'
+     OR public.get_user_rol() NOT IN ('despachador', 'operador_planta') THEN
+    RAISE EXCEPTION 'Solo despachador o planta pueden consultar pedidos externos.'
       USING ERRCODE = '42501';
+  END IF;
+
+  IF public.get_user_rol() = 'operador_planta' THEN
+    RETURN QUERY
+    SELECT DISTINCT de.pedido_id
+      FROM public.despachos_externos_pedidos de;
+    RETURN;
   END IF;
 
   SELECT pu.id

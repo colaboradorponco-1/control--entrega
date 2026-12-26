@@ -115,6 +115,15 @@ export default function PedidosProduccion({
   const [procesandoEstimacionFecha, setProcesandoEstimacionFecha] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());
   const [pesando, setPesando] = useState(null);
+  const [cargaInternaPlanta, setCargaInternaPlanta] = useState(false);
+  const [mostrarLoteEnCamino, setMostrarLoteEnCamino] = useState(false);
+  const [fechaLoteEnCamino, setFechaLoteEnCamino] = useState('');
+  const [unidadesLoteEnCamino, setUnidadesLoteEnCamino] = useState({});
+  const [autorizaLoteEnCamino, setAutorizaLoteEnCamino] = useState('');
+  const [observacionesLoteEnCamino, setObservacionesLoteEnCamino] = useState('');
+  const [fotosLoteEnCamino, setFotosLoteEnCamino] = useState([]);
+  const [firmaLoteEnCamino, setFirmaLoteEnCamino] = useState(null);
+  const [procesandoLoteEnCamino, setProcesandoLoteEnCamino] = useState(false);
   const [carga, setCarga] = useState({
     unidades: '',
     transportista: '', entregado_por: '', observaciones: '',
@@ -129,9 +138,8 @@ export default function PedidosProduccion({
     recibido_por: '',
     observaciones: '',
   });
-  const [fotoRecepcion, setFotoRecepcion] = useState(null);
+  const [fotosEntregaRecepcion, setFotosEntregaRecepcion] = useState([]);
   const [firmaRecepcion, setFirmaRecepcion] = useState(null);
-  const [fotosExtraRecepcion, setFotosExtraRecepcion] = useState([]);
   const [enviandoRecepcion, setEnviandoRecepcion] = useState(false);
   const [ubicacion, setUbicacion] = useState(null);
   const [estadoGps, setEstadoGps] = useState('');
@@ -177,23 +185,27 @@ export default function PedidosProduccion({
         unidadesEnCamino: 0,
         porFecha: new Map(),
       };
-      if (pedido.estado === 'RECOGIDO') {
-        cantidades.set(sucursalId, {
-          ...actual,
-          cantidadEnCamino: actual.cantidadEnCamino + 1,
-          unidadesEnCamino: actual.unidadesEnCamino + Number(pedido.unidades || 0),
-        });
-        return;
-      }
-      const resumenFecha = actual.porFecha.get(pedido.fecha) || { cantidadPedidos: 0, unidades: 0 };
+      const enCamino = pedido.estado === 'RECOGIDO';
+      const unidadesPedido = Number(pedido.unidades || 0);
+      const resumenFecha = actual.porFecha.get(pedido.fecha) || {
+        cantidadPedidos: 0,
+        unidades: 0,
+        cantidadEnCamino: 0,
+        unidadesEnCamino: 0,
+      };
       const porFecha = new Map(actual.porFecha);
       porFecha.set(pedido.fecha, {
-        cantidadPedidos: resumenFecha.cantidadPedidos + 1,
-        unidades: resumenFecha.unidades + Number(pedido.unidades || 0),
+        cantidadPedidos: resumenFecha.cantidadPedidos + (enCamino ? 0 : 1),
+        unidades: resumenFecha.unidades + unidadesPedido,
+        cantidadEnCamino: (resumenFecha.cantidadEnCamino || 0) + (enCamino ? 1 : 0),
+        unidadesEnCamino: (resumenFecha.unidadesEnCamino || 0) + (enCamino ? unidadesPedido : 0),
       });
       cantidades.set(sucursalId, {
-        cantidadPedidos: actual.cantidadPedidos + 1,
-        unidades: actual.unidades + Number(pedido.unidades || 0),
+        ...actual,
+        cantidadPedidos: actual.cantidadPedidos + (enCamino ? 0 : 1),
+        unidades: actual.unidades + (enCamino ? 0 : unidadesPedido),
+        cantidadEnCamino: actual.cantidadEnCamino + (enCamino ? 1 : 0),
+        unidadesEnCamino: actual.unidadesEnCamino + (enCamino ? unidadesPedido : 0),
         porFecha,
       });
     });
@@ -236,6 +248,17 @@ export default function PedidosProduccion({
   const datosEstimacionFechaSeleccionada = fechasDisponiblesEstimacion.find(
     ({ resumen }) => resumen.fecha === fechaEstimacionSeleccionada?.fecha
   );
+  const fechasLoteEnCamino = useMemo(() => (
+    [...new Set(pedidos
+      .filter((pedido) => pedido.estado === 'LISTO' && pedido.fecha)
+      .map((pedido) => pedido.fecha))]
+      .sort()
+  ), [pedidos]);
+  const pedidosLoteEnCamino = useMemo(() => (
+    fechaLoteEnCamino
+      ? pedidos.filter((pedido) => pedido.estado === 'LISTO' && pedido.fecha === fechaLoteEnCamino)
+      : []
+  ), [fechaLoteEnCamino, pedidos]);
   const pedidosEstimacionFecha = datosEstimacionFechaSeleccionada?.pedidos || [];
   const unidadesEstimacionFecha = pedidosEstimacionFecha.reduce(
     (total, pedido) => total + Number(pedido.unidades || 0),
@@ -285,6 +308,10 @@ export default function PedidosProduccion({
         incluirKilosEquivalentes: puedeVerKilosEquivalentes,
         incluirDatosTransporteExterno: !(ocultarTransporteExterno && esDespachador),
       });
+      if (perfil?.roles?.nombre === 'operador_planta') {
+        const idsExternos = new Set(await pedidosRepository.listarIdsDespachosExternos());
+        pedidosCargados = pedidosCargados.filter((pedido) => !idsExternos.has(Number(pedido.id)));
+      }
       if (ocultarTransporteExterno && esDespachador) {
         const idsExternos = new Set(await pedidosRepository.listarIdsDespachosExternos());
         pedidosCargados = pedidosCargados.filter((pedido) => !idsExternos.has(Number(pedido.id)));
@@ -295,7 +322,7 @@ export default function PedidosProduccion({
     } finally {
       if (!silencioso) setCargando(false);
     }
-  }, [esDespachador, ocultarTransporteExterno, puedeVerKilosEquivalentes]);
+  }, [esDespachador, ocultarTransporteExterno, perfil, puedeVerKilosEquivalentes]);
 
   const cargarResumenPedidosPorCompletar = useCallback(async ({ silencioso = false } = {}) => {
     if (!mostrarResumenPedidosPorCompletar) return;
@@ -435,6 +462,7 @@ export default function PedidosProduccion({
 
   const abrirCarga = async (p) => {
     setPesando(p);
+    setCargaInternaPlanta(false);
     setCarga({
       unidades: String(p.unidades),
       transportista: '',
@@ -448,6 +476,30 @@ export default function PedidosProduccion({
     setUbicacion(null);
   };
 
+  const abrirCargaInternaPlanta = (p) => {
+    setPesando(p);
+    setCargaInternaPlanta(true);
+    setCarga({
+      unidades: String(p.unidades),
+      transportista: 'Flota interna / planta',
+      entregado_por: perfil?.nombre_completo || '',
+      observaciones: '',
+    });
+    setFotosCarga([]);
+    setFirmaCarga(null);
+  };
+
+  const abrirLoteEnCamino = (fecha = fechasLoteEnCamino[0] || '') => {
+    setFechaLoteEnCamino(fecha);
+    const pedidosFecha = pedidos.filter((pedido) => pedido.estado === 'LISTO' && pedido.fecha === fecha);
+    setUnidadesLoteEnCamino(Object.fromEntries(pedidosFecha.map((pedido) => [pedido.id, String(pedido.unidades || '')])));
+    setAutorizaLoteEnCamino(perfil?.nombre_completo || '');
+    setObservacionesLoteEnCamino('');
+    setFotosLoteEnCamino([]);
+    setFirmaLoteEnCamino(null);
+    setMostrarLoteEnCamino(true);
+  };
+
   const abrirRecepcion = (p) => {
     setRecibiendo(p);
     setFormRecepcion({
@@ -455,9 +507,8 @@ export default function PedidosProduccion({
       recibido_por: '',
       observaciones: '',
     });
-    setFotoRecepcion(null);
+    setFotosEntregaRecepcion([]);
     setFirmaRecepcion(null);
-    setFotosExtraRecepcion([]);
   };
 
   const cambiarEstado = async (p, siguiente) => {
@@ -540,21 +591,23 @@ export default function PedidosProduccion({
       setMensaje({ tipo: 'error', texto: 'Ingresa cuántas unidades van' });
       return;
     }
-    if (!carga.transportista.trim()) {
+    if (!cargaInternaPlanta && !carga.transportista.trim()) {
       setMensaje({ tipo: 'error', texto: 'Escribe el nombre de quien lleva el pedido' });
       return;
     }
-    const horas = Number(tiempoLlegadaHoras);
-    const minutos = Number(tiempoLlegadaMinutos);
-    if (!Number.isInteger(horas) || horas < 0 || horas > 24
-      || !Number.isInteger(minutos) || minutos < 0 || minutos > 59) {
-      setMensaje({ tipo: 'error', texto: 'Ingresa horas de 0 a 24 y minutos de 0 a 59.' });
-      return;
-    }
-    const tiempoEstimado = horas * 60 + minutos;
-    if (!Number.isInteger(tiempoEstimado) || tiempoEstimado < 1 || tiempoEstimado > 1440) {
-      setMensaje({ tipo: 'error', texto: 'El tiempo estimado debe ser de 1 minuto a 24 horas.' });
-      return;
+    if (!cargaInternaPlanta) {
+      const horas = Number(tiempoLlegadaHoras);
+      const minutos = Number(tiempoLlegadaMinutos);
+      if (!Number.isInteger(horas) || horas < 0 || horas > 24
+        || !Number.isInteger(minutos) || minutos < 0 || minutos > 59) {
+        setMensaje({ tipo: 'error', texto: 'Ingresa horas de 0 a 24 y minutos de 0 a 59.' });
+        return;
+      }
+      const tiempoEstimado = horas * 60 + minutos;
+      if (!Number.isInteger(tiempoEstimado) || tiempoEstimado < 1 || tiempoEstimado > 1440) {
+        setMensaje({ tipo: 'error', texto: 'El tiempo estimado debe ser de 1 minuto a 24 horas.' });
+        return;
+      }
     }
     if (fotosCarga.length === 0) {
       setMensaje({ tipo: 'error', texto: 'Adjunta al menos una foto de la carga' });
@@ -567,21 +620,74 @@ export default function PedidosProduccion({
 
     try {
       setProcesando(pesando.id);
-      await pedidosRepository.despachar(pesando.id, {
-        ...carga,
-        tiempoEstimadoMinutos: tiempoEstimado,
-        foto: fotosCarga[0],
-        fotosExtra: fotosCarga.slice(1),
-        firma: firmaCarga,
-        ubicacion,
-      });
-      setMensaje({ tipo: 'exito', texto: `Carga registrada hacia ${pesando.sucursales?.nombre}` });
+      if (cargaInternaPlanta) {
+        await pedidosRepository.registrarEnCaminoPlanta(pesando.id, {
+          unidades: carga.unidades,
+          foto: fotosCarga[0],
+          fotosExtra: fotosCarga.slice(1),
+          firma: firmaCarga,
+          entregado_por: carga.entregado_por,
+          observaciones: carga.observaciones,
+        });
+        setMensaje({ tipo: 'exito', texto: `Pedido #${pesando.id} marcado en camino.` });
+      } else {
+        const tiempoEstimado = Number(tiempoLlegadaHoras) * 60 + Number(tiempoLlegadaMinutos);
+        await pedidosRepository.despachar(pesando.id, {
+          ...carga,
+          tiempoEstimadoMinutos: tiempoEstimado,
+          foto: fotosCarga[0],
+          fotosExtra: fotosCarga.slice(1),
+          firma: firmaCarga,
+          ubicacion,
+        });
+        setMensaje({ tipo: 'exito', texto: `Carga registrada hacia ${pesando.sucursales?.nombre}` });
+      }
       setPesando(null);
       await cargar();
     } catch (err) {
       setMensaje({ tipo: 'error', texto: err.message || 'No se pudo registrar la carga' });
     } finally {
       setProcesando(null);
+    }
+  };
+
+  const registrarLoteEnCamino = async () => {
+    if (!fechaLoteEnCamino || pedidosLoteEnCamino.length === 0) {
+      setMensaje({ tipo: 'error', texto: 'Selecciona una fecha con pedidos LISTO.' });
+      return;
+    }
+    if (!autorizaLoteEnCamino.trim()) {
+      setMensaje({ tipo: 'error', texto: 'Escribe quién autoriza la salida.' });
+      return;
+    }
+    if (fotosLoteEnCamino.length === 0 || !firmaLoteEnCamino) {
+      setMensaje({ tipo: 'error', texto: 'Adjunta al menos una foto y la firma de autorización.' });
+      return;
+    }
+    const pedidosGuardar = pedidosLoteEnCamino.map((pedido) => ({
+      id: pedido.id,
+      unidades: unidadesLoteEnCamino[pedido.id],
+    }));
+    if (pedidosGuardar.some((pedido) => !Number.isSafeInteger(Number(pedido.unidades)) || Number(pedido.unidades) <= 0)) {
+      setMensaje({ tipo: 'error', texto: 'Todas las unidades deben ser números mayores a cero.' });
+      return;
+    }
+    try {
+      setProcesandoLoteEnCamino(true);
+      await pedidosRepository.registrarLoteEnCaminoPlanta(pedidosGuardar, {
+        foto: fotosLoteEnCamino[0],
+        fotosExtra: fotosLoteEnCamino.slice(1),
+        firma: firmaLoteEnCamino,
+        entregado_por: autorizaLoteEnCamino,
+        observaciones: observacionesLoteEnCamino,
+      });
+      setMostrarLoteEnCamino(false);
+      setMensaje({ tipo: 'exito', texto: `${pedidosGuardar.length} pedidos marcados en camino.` });
+      await cargar();
+    } catch (error) {
+      setMensaje({ tipo: 'error', texto: error.message || 'No se pudo registrar el lote en camino.' });
+    } finally {
+      setProcesandoLoteEnCamino(false);
     }
   };
 
@@ -608,8 +714,8 @@ export default function PedidosProduccion({
       setMensaje({ tipo: 'error', texto: 'Escribe quién recibió el pedido en la sucursal.' });
       return;
     }
-    if (!fotoRecepcion) {
-      setMensaje({ tipo: 'error', texto: 'Adjunta la foto de la entrega.' });
+    if (fotosEntregaRecepcion.length === 0) {
+      setMensaje({ tipo: 'error', texto: 'Adjunta al menos una foto de la entrega.' });
       return;
     }
     if (!firmaRecepcion) {
@@ -629,8 +735,7 @@ export default function PedidosProduccion({
         unidades_recibidas: unidades,
         recibido_por: formRecepcion.recibido_por,
         observaciones: formRecepcion.observaciones,
-        fotosExtra: fotosExtraRecepcion,
-        foto: fotoRecepcion,
+        fotosEntrega: fotosEntregaRecepcion,
         firma: evidenciasRepository.dataUrlABlob(firmaRecepcion),
       });
       setMensaje({
@@ -650,6 +755,10 @@ export default function PedidosProduccion({
 
   const ejecutarAccion = (p, accion) => {
     if (accion.siguiente === 'RECOGIDO') {
+      if (perfil?.roles?.nombre === 'operador_planta') {
+        abrirCargaInternaPlanta(p);
+        return;
+      }
       abrirCarga(p);
       return;
     }
@@ -803,6 +912,22 @@ export default function PedidosProduccion({
               >
                 <Boxes size={17} />
                 <span className="hidden sm:inline">Inventario</span>
+              </button>
+            )}
+            {perfil?.roles?.nombre === 'operador_planta' && (
+              <button
+                type="button"
+                onClick={() => abrirLoteEnCamino()}
+                disabled={fechasLoteEnCamino.length === 0}
+                title={fechasLoteEnCamino.length > 0 ? 'Registrar todos los pedidos LISTO de una fecha en camino' : 'No hay pedidos LISTO'}
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  darkMode
+                    ? 'border-cyan-800 bg-cyan-950/50 text-cyan-300 hover:bg-cyan-900/50'
+                    : 'border-cyan-200 bg-cyan-50 text-cyan-700 hover:bg-cyan-100'
+                }`}
+              >
+                <CalendarDays size={17} />
+                <span className="hidden sm:inline">Registrar lote en camino</span>
               </button>
             )}
             {perfil?.roles?.nombre === 'operador_planta' && (
@@ -1521,11 +1646,90 @@ export default function PedidosProduccion({
       )}
 
       {/* Formulario 2: salida de la planta hacia el distribuidor */}
+      {mostrarLoteEnCamino && (
+        <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/70 p-3 backdrop-blur-sm md:p-5">
+          <div className={`${card} my-4 w-full max-w-2xl rounded-2xl border p-5 shadow-2xl md:p-6`}>
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h2 className={`text-lg font-black ${strong}`}>Registrar lote en camino</h2>
+                <p className={`text-xs ${muted}`}>Los pedidos LISTO de una fecha se registrarán con una sola autorización y evidencia.</p>
+              </div>
+              <button type="button" onClick={() => setMostrarLoteEnCamino(false)} className={`rounded-xl p-2 ${muted} hover:bg-slate-500/10`} aria-label="Cerrar">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="space-y-4">
+              <div>
+                <label className={`mb-2 block text-xs font-semibold uppercase ${label}`}>Fecha *</label>
+                <select
+                  value={fechaLoteEnCamino}
+                  onChange={(event) => {
+                    const fecha = event.target.value;
+                    setFechaLoteEnCamino(fecha);
+                    const pedidosFecha = pedidos.filter((pedido) => pedido.estado === 'LISTO' && pedido.fecha === fecha);
+                    setUnidadesLoteEnCamino(Object.fromEntries(pedidosFecha.map((pedido) => [pedido.id, String(pedido.unidades || '')])));
+                  }}
+                  className={`w-full rounded-xl border px-4 py-3 text-sm ${input}`}
+                >
+                  {fechasLoteEnCamino.map((fecha) => <option key={fecha} value={fecha}>{fecha}</option>)}
+                </select>
+              </div>
+              <div>
+                <p className={`mb-2 text-xs font-semibold uppercase ${label}`}>Pedidos y unidades</p>
+                <div className="space-y-2">
+                  {pedidosLoteEnCamino.map((pedido) => (
+                    <div key={pedido.id} className={`grid grid-cols-[1fr_110px] items-center gap-3 rounded-xl border p-3 ${bordeInput}`}>
+                      <div>
+                        <p className={`text-sm font-bold ${strong}`}>#{pedido.id} · {pedido.sucursales?.nombre || 'Sucursal'}</p>
+                        <p className={`text-[11px] ${muted}`}>Solicitado: {pedido.unidades} unidades</p>
+                      </div>
+                      <input
+                        type="number"
+                        min="1"
+                        value={unidadesLoteEnCamino[pedido.id] ?? pedido.unidades}
+                        onChange={(event) => setUnidadesLoteEnCamino((actual) => ({ ...actual, [pedido.id]: event.target.value }))}
+                        className={`w-full rounded-xl border px-3 py-2 text-sm font-bold ${input}`}
+                        aria-label={`Unidades del pedido ${pedido.id}`}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className={`mb-2 block text-xs font-semibold uppercase ${label}`}>Quién autoriza la salida *</label>
+                <input value={autorizaLoteEnCamino} onChange={(event) => setAutorizaLoteEnCamino(event.target.value)} className={`w-full rounded-xl border px-4 py-3 text-sm ${input}`} />
+              </div>
+              <FotosObservaciones
+                fotos={fotosLoteEnCamino}
+                onCambio={setFotosLoteEnCamino}
+                onError={(texto) => setMensaje({ tipo: 'error', texto })}
+                theme={{ borde: input, texto: label, tenue: muted, hoja: card }}
+                etiqueta="Fotos de carga"
+                maximo={7}
+              />
+              <FirmaCanvas titulo="Firma de quien autoriza" theme={{ card: 'bg-white', borde: 'border-slate-300', texto: label, tenue: muted }} onCambio={setFirmaLoteEnCamino} />
+              <div>
+                <label className={`mb-2 block text-xs font-semibold uppercase ${label}`}>Observaciones</label>
+                <textarea rows={2} value={observacionesLoteEnCamino} onChange={(event) => setObservacionesLoteEnCamino(event.target.value)} className={`w-full rounded-xl border px-4 py-3 text-sm ${input}`} />
+              </div>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setMostrarLoteEnCamino(false)} className={`flex-1 rounded-xl border px-4 py-3 text-sm font-semibold ${input}`}>Cancelar</button>
+                <button type="button" disabled={procesandoLoteEnCamino} onClick={registrarLoteEnCamino} className="flex-1 rounded-xl bg-cyan-500 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">
+                  {procesandoLoteEnCamino ? 'Registrando...' : 'Marcar lote en camino'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {pesando && (
         <div className="fixed inset-0 z-50 flex items-start justify-center p-4 bg-black/70 backdrop-blur-sm overflow-y-auto">
           <div className={`${card} border rounded-2xl w-full max-w-md p-5 md:p-6 shadow-2xl my-4`}>
             <div className="flex items-center justify-between mb-2">
-              <h2 className={`text-lg font-black ${strong}`}>Cargar Pedido #{pesando.id}</h2>
+              <h2 className={`text-lg font-black ${strong}`}>
+                {cargaInternaPlanta ? `Marcar en camino · Pedido #${pesando.id}` : `Cargar Pedido #${pesando.id}`}
+              </h2>
               <button
                 onClick={() => setPesando(null)}
                 className={`p-2 rounded-xl ${muted} hover:bg-slate-500/10`}
@@ -1538,7 +1742,7 @@ export default function PedidosProduccion({
               Destino: <span className={`font-bold ${normal}`}>{pesando.sucursales?.nombre}</span>
               {pesando.sucursales?.sector && ` (${pesando.sucursales.sector})`} ·
               pidió <span className={`font-bold ${normal}`}>{pesando.unidades} unidades</span>.
-              Registra quién lo lleva y confirma su salida.
+              {cargaInternaPlanta ? ' Registra la autorización y las evidencias de salida.' : ' Registra quién lo lleva y confirma su salida.'}
             </p>
 
             <div className="space-y-4">
@@ -1556,24 +1760,40 @@ export default function PedidosProduccion({
                 />
               </div>
 
-              <div>
-                <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
-                  Nombre de quien lo lleva *
-                </label>
-                <div className="relative">
-                  <Truck size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${muted} pointer-events-none`} />
+              {cargaInternaPlanta ? (
+                <div>
+                  <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
+                    Quién autoriza la salida *
+                  </label>
                   <input
                     type="text"
                     required
-                    value={carga.transportista}
-                    onChange={(e) => setCarga({ ...carga, transportista: e.target.value })}
-                    placeholder="Nombre del transportista"
-                    className={`w-full pl-10 pr-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
+                    value={carga.entregado_por}
+                    onChange={(e) => setCarga((actual) => ({ ...actual, entregado_por: e.target.value }))}
+                    placeholder="Nombre de quien autoriza"
+                    className={`w-full px-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
                   />
                 </div>
-              </div>
+              ) : (
+                <>
+                  <div>
+                    <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
+                      Nombre de quien lo lleva *
+                    </label>
+                    <div className="relative">
+                      <Truck size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${muted} pointer-events-none`} />
+                      <input
+                        type="text"
+                        required
+                        value={carga.transportista}
+                        onChange={(e) => setCarga({ ...carga, transportista: e.target.value })}
+                        placeholder="Nombre del transportista"
+                        className={`w-full pl-10 pr-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 transition ${input}`}
+                      />
+                    </div>
+                  </div>
 
-              <div>
+                  <div>
                 <label className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${label}`}>
                   Tiempo estimado de llegada *
                 </label>
@@ -1611,7 +1831,9 @@ export default function PedidosProduccion({
                 <p className={`mt-1 text-[11px] ${muted}`}>
                   Ingresa el tiempo en horas y minutos.
                 </p>
-              </div>
+                  </div>
+                </>
+              )}
 
               <FotosObservaciones
                 fotos={fotosCarga}
@@ -1623,7 +1845,7 @@ export default function PedidosProduccion({
               />
 
               <FirmaCanvas
-                titulo="Firma de quien lo está llevando"
+                titulo={cargaInternaPlanta ? 'Firma de quien autoriza' : 'Firma de quien lo está llevando'}
                 theme={{ card: 'bg-white', borde: 'border-slate-300', texto: label, tenue: muted }}
                 onCambio={(dataUrl) => setFirmaCarga(dataUrl)}
               />
@@ -1641,7 +1863,7 @@ export default function PedidosProduccion({
                 />
               </div>
 
-              {perfil?.roles?.nombre !== 'despachador' && (
+              {!cargaInternaPlanta && perfil?.roles?.nombre !== 'despachador' && (
                 <MapaUbicacion
                   valor={ubicacion}
                   onCambio={setUbicacion}
@@ -1664,7 +1886,7 @@ export default function PedidosProduccion({
                   className="flex-1 flex items-center justify-center gap-2 bg-cyan-500 hover:bg-cyan-600 disabled:opacity-60 text-white px-4 py-3 rounded-xl text-sm font-bold transition"
                 >
                   {procesando === pesando.id ? <Loader2 size={16} className="animate-spin" /> : <FileCheck2 size={16} />}
-                  Firmar y cargar
+                  {cargaInternaPlanta ? 'Firmar y marcar en camino' : 'Firmar y cargar'}
                 </button>
               </div>
             </div>
@@ -1689,10 +1911,9 @@ export default function PedidosProduccion({
               pedido={recibiendo}
               form={formRecepcion}
               onForm={setFormRecepcion}
-              onFoto={setFotoRecepcion}
+              fotosEntrega={fotosEntregaRecepcion}
+              onFotosEntrega={setFotosEntregaRecepcion}
               onFirma={setFirmaRecepcion}
-              fotosExtra={fotosExtraRecepcion}
-              onFotosExtra={setFotosExtraRecepcion}
               onSubmit={confirmarRecepcion}
               onCancel={() => {
                 if (!enviandoRecepcion) setRecibiendo(null);

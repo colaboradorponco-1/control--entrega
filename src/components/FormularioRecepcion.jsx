@@ -1,18 +1,17 @@
 import { User, FileCheck2, Loader2, X } from 'lucide-react';
 import FirmaCanvas from './FirmaCanvas';
-import SelectorFoto from './SelectorFoto';
 import FotosObservaciones from './FotosObservaciones';
 
 const TEMA_VACIO = {};
+const FOTOS_VACIAS = [];
 
 export default function FormularioRecepcion({
   pedido,
   form,
   onForm,
-  onFoto,
+  fotosEntrega = FOTOS_VACIAS,
+  onFotosEntrega,
   onFirma,
-  fotosExtra,
-  onFotosExtra,
   onSubmit,
   onCancel,
   onError,
@@ -104,13 +103,13 @@ export default function FormularioRecepcion({
         <p className={`mt-1 text-[11px] ${muted}`}>Si no sos vos, poné el nombre de quien recibió de verdad.</p>
       </div>
 
-      <SelectorFoto
-        etiqueta="Foto de la entrega"
-        ayuda="Puedes tomarla con la camara o buscarla en la galeria"
-        alto="h-32"
-        theme={{ borde: bordeInput, texto: label, tenue: muted, hoja }}
-        onSeleccionar={onFoto}
+      <FotosObservaciones
+        fotos={fotosEntrega}
+        onCambio={onFotosEntrega || (() => {})}
         onError={(texto) => onError?.(texto)}
+        theme={{ borde: bordeInput, texto: label, tenue: muted, hoja }}
+        etiqueta="Fotos de la entrega"
+        maximo={10}
       />
 
       <FirmaCanvas
@@ -144,12 +143,7 @@ export default function FormularioRecepcion({
         </div>
       )}
 
-      <FotosObservaciones
-        fotos={fotosExtra}
-        onCambio={onFotosExtra}
-        onError={(texto) => onError?.(texto)}
-        theme={{ borde: bordeInput, texto: label, tenue: muted, hoja }}
-      />
+
 
       <div className="flex gap-2 pt-1">
         <button

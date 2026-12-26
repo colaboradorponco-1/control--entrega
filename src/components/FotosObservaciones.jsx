@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, Images, X, Plus } from 'lucide-react';
 
-export const MAXIMO_FOTOS_OBSERVACIONES = 7;
+export const MAXIMO_FOTOS_OBSERVACIONES = 10;
 const TEMA_VACIO = {};
 
 /**
  * fotos de apoyo para las observaciones.
  *
- * van aparte de la foto principal del formulario: hasta 7.
+ * van aparte de la foto principal del formulario: hasta 10.
  * es opcional, asi que se puede guardar sin ninguna.
  * al tocar el espacio se abre la misma hoja de camara o galeria
  * que usa el resto del sistema.
@@ -57,7 +57,10 @@ export default function FotosObservaciones({
   }, [fotos]);
 
   const agregar = (nuevos) => {
-    const validos = nuevos.filter((f) => f.type.startsWith('image/'));
+    const validos = nuevos.filter((f) => (
+      (typeof f.type === 'string' && f.type.startsWith('image/'))
+      || (!f.type && /\.(avif|bmp|gif|heic|heif|jpe?g|png|webp)$/i.test(f.name || ''))
+    ));
     if (validos.length < nuevos.length) {
       onError?.('Algunos archivos no son imagenes y se descartaron');
     }
@@ -143,7 +146,10 @@ export default function FotosObservaciones({
 
             <button
               type="button"
-              onClick={() => { setEligiendo(false); inputCamara.current?.click(); }}
+              onClick={() => {
+                inputCamara.current?.click();
+                setEligiendo(false);
+              }}
               className={`w-full flex items-center gap-3 px-4 py-4 text-left text-sm font-bold transition ${opciones}`}
             >
               <Camera size={20} />
@@ -152,7 +158,10 @@ export default function FotosObservaciones({
 
             <button
               type="button"
-              onClick={() => { setEligiendo(false); inputGaleria.current?.click(); }}
+              onClick={() => {
+                inputGaleria.current?.click();
+                setEligiendo(false);
+              }}
               className={`w-full flex items-center gap-3 px-4 py-4 text-left text-sm font-bold transition ${opciones} border-t`}
             >
               <Images size={20} />
