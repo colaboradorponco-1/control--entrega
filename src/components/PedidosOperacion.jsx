@@ -1029,7 +1029,7 @@ export default function PedidosProduccion({
           )}
           {mostrarResumenPedidosPorCompletar && (
             <section
-              className={`${card} space-y-2 rounded-xl border p-3 md:sticky md:top-4 md:max-h-[calc(100vh-2rem)] md:overflow-y-auto`}
+              className={`${card} w-full max-w-full space-y-2 overflow-hidden rounded-xl border p-3 md:sticky md:top-4 md:max-h-[calc(100vh-2rem)] md:overflow-y-auto`}
               aria-label="Resumen de pedidos por completar por fecha"
             >
               <div>
@@ -1196,7 +1196,7 @@ export default function PedidosProduccion({
                   </div>
                   <div
                     id={`pedidos-estado-${estado}`}
-                    className={compactoPlanta ? 'grid grid-cols-1 gap-2 md:grid-cols-2' : 'space-y-2.5'}
+                    className={compactoPlanta ? 'grid w-full grid-cols-1 gap-2 sm:grid-cols-2' : 'space-y-2.5'}
                   >
                     {(estadosExpandidos[estado] ? items : items.slice(0, LIMITE_PEDIDOS_POR_ESTADO)).map((p) => {
                       const disponibles = acciones.filter((a) => a.estado === estado);
@@ -1212,19 +1212,19 @@ export default function PedidosProduccion({
                         <div
                           key={p.id}
                           id={`pedido-${p.id}`}
-                          className={`${card} border ${compactoPlanta ? 'rounded-xl p-3' : 'rounded-2xl p-4'} ${
+                          className={`${card} w-full max-w-full overflow-hidden border ${compactoPlanta ? 'rounded-xl p-3' : 'rounded-2xl p-4'} ${
                             destacadoId === p.id
                               ? 'ring-2 ring-amber-500 border-amber-500/60'
                               : ''
                           }`}
                         >
-                          <div className={`flex items-start ${compactoPlanta ? 'gap-2' : 'gap-3'}`}>
-                            <div className={`${compactoPlanta ? 'p-2' : 'p-2.5'} rounded-xl shrink-0 ${darkMode ? 'bg-slate-800' : 'bg-gray-100'}`}>
+                          <div className={`flex items-start ${compactoPlanta ? 'gap-2' : 'gap-3'} max-w-full`}>
+                            <div className={`hidden sm:block ${compactoPlanta ? 'p-2' : 'p-2.5'} rounded-xl shrink-0 ${darkMode ? 'bg-slate-800' : 'bg-gray-100'}`}>
                               <Store size={compactoPlanta ? 15 : 17} className="text-amber-500" />
                             </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className={`${compactoPlanta ? 'text-[13px]' : 'text-sm'} min-w-0 break-words font-bold ${strong}`}>{p.sucursales?.nombre || 'Sucursal'}</span>
+                            <div className="w-full min-w-0">
+                              <div className="flex w-full min-w-0 flex-wrap items-start gap-1.5">
+                                <span className={`${compactoPlanta ? 'text-[13px]' : 'text-sm'} w-full max-w-full whitespace-normal [overflow-wrap:anywhere] break-words font-bold leading-tight ${strong}`}>{p.sucursales?.nombre || 'Sucursal'}</span>
                                 {p.sucursales?.sector && (
                                   <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md border ${BADGE[estado]}`}>
                                     {p.sucursales.sector}
