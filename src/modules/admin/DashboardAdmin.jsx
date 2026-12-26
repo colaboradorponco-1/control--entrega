@@ -684,12 +684,12 @@ export default function DashboardAdmin() {
           >
             <Boxes size={16} /> <span className="hidden lg:inline">Inventario diario</span>
           </button>
-          {perfil?.roles?.nombre === 'administrador' && (
+          {['administrador', 'superadministrador', 'superadmin'].includes(perfil?.roles?.nombre) && (
             <button
               onClick={() => navigate('/admin/pedidos')}
               className="flex items-center gap-2 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-600 px-3 md:px-4 py-2.5 rounded-xl text-sm font-semibold transition"
             >
-              <ShoppingCart size={16} /> <span className="hidden lg:inline">Aprobar pedidos</span>
+              <ShoppingCart size={16} /> <span className="hidden lg:inline">Pedidos</span>
             </button>
           )}
           <button

@@ -63,6 +63,12 @@ export const calcularMultaPedido = (
   return Math.round((monto + Number.EPSILON) * 100) / 100;
 };
 
+export const pedidoAplicaReglaMañana = (fechaRequerida, instante = Date.now()) =>
+  Boolean(fechaRequerida && fechaRequerida === fechaMananaBolivia(instante));
+
+export const pedidoEsFechaFuturaPosterior = (fechaRequerida, instante = Date.now()) =>
+  Boolean(fechaRequerida && fechaRequerida > fechaMananaBolivia(instante));
+
 export const puedeCrearPedidoHastaLas16 = (instante = Date.now()) => {
   const { hora, minuto } = obtenerHoraBolivia(instante);
   return hora * 60 + minuto < 16 * 60;

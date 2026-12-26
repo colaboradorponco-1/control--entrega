@@ -11,7 +11,7 @@
 --  2) PLANTA -> DISTRIBUIDOR   foto + firma + precio + transportista
 --  3) DISTRIBUIDOR -> SUCURSAL foto + firma   (tambien en ARREGLOS)
 --
---  Ademas, hasta 7 fotos de apoyo en las observaciones de
+--  Ademas, hasta 10 fotos de apoyo en las observaciones de
 --  cada formulario, aparte de la foto principal.
 --
 --  ORDEN:  1) ARREGLOS_PENDIENTES.sql    2) ESTE ARCHIVO
@@ -61,7 +61,7 @@
 
 -- ------------------------------------------------------------
 -- 0) FOTOS EXTRA EN OBSERVACIONES
--- Ademas de la foto principal, se pueden adjuntar hasta 7 fotos
+-- Ademas de la foto principal, se pueden adjuntar hasta 10 fotos
 -- mas de apoyo en las observaciones. Son opcionales.
 -- ------------------------------------------------------------
 ALTER TABLE public.recepcion_pollo
@@ -74,7 +74,7 @@ ALTER TABLE public.pedido_recepciones
   ADD COLUMN IF NOT EXISTS fotos_extra TEXT[] NOT NULL DEFAULT '{}';
 
 COMMENT ON COLUMN public.recepcion_pollo.fotos_extra IS
-  'Fotos de apoyo en las observaciones, hasta 7, aparte de la foto principal';
+  'Fotos de apoyo en las observaciones, hasta 10, aparte de la foto principal';
 
 -- El limite de 7 lo pone la base, no solo el formulario.
 -- p_prefijo es el inicio de la ruta y DEBE traer el separador que le
@@ -92,8 +92,8 @@ BEGIN
     RETURN v_limpias;
   END IF;
 
-  IF cardinality(p_fotos) > 7 THEN
-    RAISE EXCEPTION 'Solo se pueden adjuntar 7 fotos de apoyo, van %', cardinality(p_fotos);
+  IF cardinality(p_fotos) > 10 THEN
+    RAISE EXCEPTION 'Solo se pueden adjuntar 10 fotos de apoyo, van %', cardinality(p_fotos);
   END IF;
 
   FOREACH v_foto IN ARRAY p_fotos LOOP

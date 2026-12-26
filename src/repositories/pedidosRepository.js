@@ -17,6 +17,14 @@ const CAMPOS_PEDIDO_BASE = `
   sucursales ( nombre, sector, latitude, longitude )
 `;
 
+const CAMPOS_MULTA_PEDIDO = `
+  es_pedido_tardio,
+  minutos_retraso,
+  monto_multa,
+  multa_pago_id,
+  multa_excluida_en
+`;
+
 const CAMPOS_PEDIDO_SIN_EVIDENCIA = `
   ${CAMPOS_PEDIDO_BASE},
   kilos_despachados,
@@ -135,6 +143,7 @@ export const pedidosRepository = {
     estados,
     incluirKilosEquivalentes = true,
     incluirDatosTransporteExterno = true,
+    incluirMultasPendientes = false,
   } = {}) {
     const camposPedidoCompleto = incluirKilosEquivalentes
       ? CAMPOS_PEDIDO_COMPLETO
@@ -146,12 +155,19 @@ export const pedidosRepository = {
       ? CAMPOS_PEDIDO_SIN_EVIDENCIA
       : quitarKilosDespachados(CAMPOS_PEDIDO_SIN_EVIDENCIA);
 
-    const consultar = async (campos, incluirEstimaciones = true) => {
-      const seleccion = incluirEstimaciones
+    const consultar = async (
+      campos,
+      incluirEstimaciones = true,
+      incluirMultas = incluirMultasPendientes,
+    ) => {
+      const seleccionBase = incluirEstimaciones
         ? campos
         : campos
           .replace('llegada_estimada_en,', '')
           .replace('preparacion_estimada_hasta,', '');
+      const seleccion = incluirMultas
+        ? `${seleccionBase}, ${CAMPOS_MULTA_PEDIDO}`
+        : seleccionBase;
       let query = supabase.from('pedidos').select(seleccion).order('creado_en', { ascending: false });
       if (estados?.length) query = query.in('estado', estados);
       return query;
@@ -161,29 +177,36 @@ export const pedidosRepository = {
     // sin ellas, para que la pantalla no quede en blanco mientras se
     // corren los SQL de emergencia o reportes.
     let { data, error } = await consultar(camposPedidoCompleto);
+    if (error && incluirMultasPendientes && esColumnaFaltante(error.message)) {
+      const sinMultas = await consultar(camposPedidoCompleto, true, false);
+      if (!sinMultas.error) {
+        data = sinMultas.data;
+        error = null;
+      }
+    }
     if (error && esColumnaFaltante(error.message)) {
-      const sinEstimaciones = await consultar(camposPedidoCompleto, false);
+      const sinEstimaciones = await consultar(camposPedidoCompleto, false, false);
       if (!sinEstimaciones.error) {
         data = sinEstimaciones.data;
         error = null;
       }
     }
     if (error && esColumnaFaltante(error.message)) {
-      const sinEmergencia = await consultar(camposPedidoSinEmergencia, false);
+      const sinEmergencia = await consultar(camposPedidoSinEmergencia, false, false);
       if (!sinEmergencia.error) {
         data = sinEmergencia.data;
         error = null;
       }
     }
     if (error && esColumnaFaltante(error.message)) {
-      const sinEvidencia = await consultar(camposPedidoSinEvidencia, false);
+      const sinEvidencia = await consultar(camposPedidoSinEvidencia, false, false);
       if (!sinEvidencia.error) {
         data = sinEvidencia.data;
         error = null;
       }
     }
     if (error && esColumnaFaltante(error.message)) {
-      const base = await consultar(CAMPOS_PEDIDO_BASE, false);
+      const base = await consultar(CAMPOS_PEDIDO_BASE, false, false);
       if (!base.error) {
         data = base.data;
         error = null;
@@ -263,9 +286,14 @@ export const pedidosRepository = {
 
   async listarIdsDespachosExternos() {
     const { data, error } = await supabase.rpc('listar_ids_despachos_externos');
-    if (error && esColumnaFaltante(error.message)) return [];
-    if (error) throw error;
-    return (data || []).map((registro) => Number(registro.pedido_id));
+    if (!error) return (data || []).map((registro) => Number(registro.pedido_id));
+    if (esColumnaFaltante(error.message)) return [];
+
+    const { data: registrosExternos, error: errorTabla } = await supabase
+      .from('despachos_externos_pedidos')
+      .select('pedido_id');
+    if (errorTabla) throw error;
+    return (registrosExternos || []).map((registro) => Number(registro.pedido_id));
   },
 
   async listarConflictosLlegadaDespacho(sucursalId, llegadaEstimada) {
@@ -402,7 +430,7 @@ export const pedidosRepository = {
     return data || [];
   },
 
-  async crearParaDueno({ sucursalId, unidades, fecha, observaciones }) {
+  async crearParaDueno({ sucursalId, unidades, fecha, observaciones, aceptaMulta = false }) {
     const sucursalIdNumerico = Number(sucursalId);
     const unidadesNumericas = Number(unidades);
     if (!Number.isInteger(sucursalIdNumerico) || sucursalIdNumerico <= 0) {
@@ -420,6 +448,7 @@ export const pedidosRepository = {
       p_unidades: unidadesNumericas,
       p_fecha: fecha,
       p_observaciones: observaciones?.trim() || null,
+      p_acepta_multa: aceptaMulta,
     });
     if (error) throw error;
     return data;
@@ -524,6 +553,67 @@ export const pedidosRepository = {
 
     if (error) throw error;
     return data;
+  },
+
+  async registrarEnCaminoPlanta(pedidoId, datos) {
+    const { unidades, foto, firma, fotosExtra = [], entregado_por, observaciones } = datos;
+    if (!Number.isSafeInteger(Number(pedidoId)) || Number(pedidoId) <= 0
+      || !Number.isSafeInteger(Number(unidades)) || Number(unidades) <= 0
+      || !foto || !firma || !entregado_por?.trim()) {
+      throw new Error('Completa las unidades, quién autoriza y las evidencias.');
+    }
+    const rutas = await evidenciasRepository.subirVarias({
+      foto: { archivo: foto, tipo: 'foto', referencia: `pedido-${pedidoId}` },
+      firma: { archivo: firma, tipo: 'firma', referencia: `pedido-${pedidoId}` },
+    });
+    const rutasExtra = await evidenciasRepository.subirFotosExtra(fotosExtra, `pedido-${pedidoId}`);
+    const { data, error } = await supabase.rpc('registrar_en_camino_planta', {
+      p_pedido_id: pedidoId,
+      p_unidades: Number(unidades),
+      p_foto_url: rutas.foto,
+      p_firma_url: rutas.firma,
+      p_entregado_por: entregado_por.trim(),
+      p_observaciones: observaciones?.trim() || null,
+      p_fotos_extra: rutasExtra,
+    });
+    if (error) throw error;
+    return data;
+  },
+
+  async registrarLoteEnCaminoPlanta(pedidos, datos) {
+    if (!Array.isArray(pedidos) || pedidos.length === 0) {
+      throw new Error('Selecciona una fecha con pedidos LISTO.');
+    }
+    const { foto, firma, fotosExtra = [], entregado_por, observaciones } = datos;
+    if (!foto || !firma || !entregado_por?.trim()) {
+      throw new Error('Completa quién autoriza y las evidencias.');
+    }
+    if (pedidos.some(({ unidades }) => !Number.isSafeInteger(Number(unidades)) || Number(unidades) <= 0)) {
+      throw new Error('Todas las unidades deben ser números mayores a cero.');
+    }
+
+    const resultados = [];
+    for (const pedido of pedidos) {
+      const pedidoId = Number(pedido.id);
+      const unidades = Number(pedido.unidades);
+      const rutas = await evidenciasRepository.subirVarias({
+        foto: { archivo: foto, tipo: 'foto', referencia: `pedido-${pedidoId}` },
+        firma: { archivo: firma, tipo: 'firma', referencia: `pedido-${pedidoId}` },
+      });
+      const rutasExtra = await evidenciasRepository.subirFotosExtra(fotosExtra, `pedido-${pedidoId}`);
+      const { data, error } = await supabase.rpc('registrar_en_camino_planta', {
+        p_pedido_id: pedidoId,
+        p_unidades: unidades,
+        p_foto_url: rutas.foto,
+        p_firma_url: rutas.firma,
+        p_entregado_por: entregado_por.trim(),
+        p_observaciones: observaciones?.trim() || null,
+        p_fotos_extra: rutasExtra,
+      });
+      if (error) throw error;
+      resultados.push(data);
+    }
+    return resultados;
   },
 
   async despacharExterno(pedidoIds, datos) {
@@ -717,7 +807,18 @@ export const pedidosRepository = {
   // Recibir el pedido dejando comprobante: quien recibio, cuantas
   // unidades, foto y firma. Sin foto o sin firma no se puede cerrar.
   async confirmarRecepcion(pedidoId, datos) {
-    const { unidades_recibidas, observaciones, recibido_por, foto, firma, ubicacion, fotosExtra } = datos;
+    const { unidades_recibidas, observaciones, recibido_por, foto, firma, ubicacion, fotosExtra, fotosEntrega } = datos;
+    const entregaMultiple = (fotosEntrega || []).filter(Boolean);
+    if (entregaMultiple.length > 10) {
+      throw new Error('Solo se permiten 10 fotos de la entrega.');
+    }
+    const fotoPrincipal = entregaMultiple.length > 0 ? entregaMultiple[0] : foto;
+    const fotosAdicionales = entregaMultiple.length > 0
+      ? entregaMultiple.slice(1)
+      : (fotosExtra || []);
+    if (fotosAdicionales.length > 9 && entregaMultiple.length > 0) {
+      throw new Error('Solo se permiten 10 fotos de la entrega.');
+    }
 
     // Primero suben las pruebas, y recien despues se confirma.
     // Si el confirmarse falla, quedan huerfanas pero el pedido
@@ -726,10 +827,10 @@ export const pedidosRepository = {
     let rutasExtra = [];
     try {
       rutas = await evidenciasRepository.subirVarias({
-        foto: foto && { archivo: foto, tipo: 'foto', referencia: `pedido-${pedidoId}` },
+        foto: fotoPrincipal && { archivo: fotoPrincipal, tipo: 'foto', referencia: `pedido-${pedidoId}` },
         firma: firma && { archivo: firma, tipo: 'firma', referencia: `pedido-${pedidoId}` },
       });
-      rutasExtra = await evidenciasRepository.subirFotosExtra(fotosExtra, `pedido-${pedidoId}`);
+      rutasExtra = await evidenciasRepository.subirFotosExtra(fotosAdicionales, `pedido-${pedidoId}`);
     } catch (err) {
       throw new Error('No se pudo subir la evidencia: ' + (err.message || 'revisa tu conexión'), { cause: err });
     }

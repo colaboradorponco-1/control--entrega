@@ -22,7 +22,7 @@
 
 
 import PedidosOperacion from '../../components/PedidosOperacion';
-import { PackageCheck, Flame } from 'lucide-react';
+import { PackageCheck, Flame, Truck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import DespachoExternoPlanta from './DespachoExternoPlanta';
 
@@ -40,6 +40,13 @@ const ACCIONES_PLANTA = [
     siguiente: 'LISTO',
     icono: PackageCheck,
     clase: 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-lg shadow-emerald-500/20',
+  },
+  {
+    estado: 'LISTO',
+    texto: 'Marcar en camino',
+    siguiente: 'RECOGIDO',
+    icono: Truck,
+    clase: 'bg-cyan-500 hover:bg-cyan-600 text-white shadow-lg shadow-cyan-500/20',
   },
 ];
 

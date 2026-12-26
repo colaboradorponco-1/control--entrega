@@ -403,11 +403,11 @@ export default function CobroMultasPendientes({
                         {sucursal.multas.map((multa) => (
                           <div
                             key={multa.id}
-                            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 ${
+                            className={`grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 rounded-xl border p-3 ${
                               multa.cancelada
                                 ? (darkMode
-                                  ? 'border-slate-800 bg-slate-950/80 text-slate-500'
-                                  : 'border-gray-200 bg-gray-100 text-gray-500')
+                                  ? 'border-red-900/70 bg-red-950/30'
+                                  : 'border-red-300 bg-red-50')
                                 : (darkMode ? 'border-slate-800 bg-slate-950/40' : 'border-gray-100 bg-white')
                             }`}
                           >
@@ -434,7 +434,7 @@ export default function CobroMultasPendientes({
                                 }`}>
                                   {multa.emergencia ? 'Emergencia de sucursal' : 'Pedido normal del dueño'}
                                 </span>
-                                {tipo === 'pedidos' && (
+                                {tipo === 'pedidos' && !multa.cancelada && (
                                   <p className="mt-1 text-[11px] font-bold text-red-500">
                                     {multa.minutosRetraso == null
                                       ? 'Retraso no disponible; actualiza la migración de multas.'
@@ -442,14 +442,19 @@ export default function CobroMultasPendientes({
                                   </p>
                                 )}
                                 {multa.cancelada && (
-                                  <p className="mt-1 text-[10px] font-semibold text-slate-500">
-                                    CANCELADO · No pagable. Motivo: {multa.motivo || 'Sin motivo registrado'}
-                                  </p>
+                                  <>
+                                    <span className="mt-2 inline-flex rounded-md bg-red-600 px-2 py-1 text-[10px] font-black tracking-wide text-white">
+                                      CANCELADO · NO PAGABLE
+                                    </span>
+                                    <p className={`mt-1 break-words text-[10px] font-semibold ${darkMode ? 'text-red-300' : 'text-red-700'}`}>
+                                      Motivo: {multa.motivo || 'Sin motivo registrado'}
+                                    </p>
+                                  </>
                                 )}
                               </div>
                             </div>
-                            <div className="flex items-center gap-3">
-                              <span className={`whitespace-nowrap text-sm font-black ${multa.cancelada ? 'text-slate-500' : principal}`}>
+                            <div className="flex flex-col items-end gap-2">
+                              <span className={`whitespace-nowrap text-sm font-black ${multa.cancelada ? (darkMode ? 'text-red-300' : 'text-red-700') : principal}`}>
                                 {formatearMonto(multa.monto)}
                               </span>
                               {multa.cancelada && quitarDeuda && (

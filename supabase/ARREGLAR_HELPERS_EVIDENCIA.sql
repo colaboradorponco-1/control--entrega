@@ -23,8 +23,8 @@ BEGIN
     RETURN v_limpias;
   END IF;
 
-  IF cardinality(p_fotos) > 7 THEN
-    RAISE EXCEPTION 'Solo se pueden adjuntar 7 fotos de apoyo, van %', cardinality(p_fotos);
+  IF cardinality(p_fotos) > 10 THEN
+    RAISE EXCEPTION 'Solo se pueden adjuntar 10 fotos de apoyo, van %', cardinality(p_fotos);
   END IF;
 
   FOREACH v_foto IN ARRAY p_fotos LOOP

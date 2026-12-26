@@ -256,7 +256,9 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.listar_multas_revisiones_pendientes()
+DROP FUNCTION IF EXISTS public.listar_multas_revisiones_pendientes();
+
+CREATE FUNCTION public.listar_multas_revisiones_pendientes()
 RETURNS TABLE (
   revision_id BIGINT,
   dueno_id BIGINT,

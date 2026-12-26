@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, ClipboardList, MapPin, PackageCheck, Route, Truck } from 'lucide-react';
+import { AlertCircle, ClipboardList, MapPin, PackageCheck, Route } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAutoDismiss } from '../../hooks/useAutoDismiss';
 import { rutasRepository } from '../../repositories/rutasRepository';
@@ -18,6 +18,7 @@ export default function PedidosDespachador() {
   const [errorRutas, setErrorRutas] = useState(null);
   useAutoDismiss(errorRutas, setErrorRutas);
   const [sucursalSeleccionada, setSucursalSeleccionada] = useState(null);
+  const [fechaLoteSeleccionada, setFechaLoteSeleccionada] = useState(null);
   const [resumenPedidosPorSucursal, setResumenPedidosPorSucursal] = useState(() => new Map());
   const perfilId = perfil?.id;
   // Solo el despachador recoge pedidos. El admin entra a mirar.
@@ -31,7 +32,7 @@ export default function PedidosDespachador() {
     resumenSucursal?.porFecha.forEach((resumen, fecha) => {
       const actual = resumenesPorFecha.get(fecha) || { pedidos: 0, unidades: 0 };
       resumenesPorFecha.set(fecha, {
-        pedidos: actual.pedidos + resumen.cantidadPedidos,
+        pedidos: actual.pedidos + (resumen.cantidadPedidos || 0) + (resumen.cantidadEnCamino || 0),
         unidades: actual.unidades + resumen.unidades,
       });
     });
@@ -39,6 +40,16 @@ export default function PedidosDespachador() {
   const resumenGlobalPedidosRuta = Array.from(resumenesPorFecha.entries())
     .sort(([fechaA], [fechaB]) => fechaA.localeCompare(fechaB))
     .map(([fecha, resumen]) => ({ fecha, ...resumen }));
+  const rutasVisibles = fechaLoteSeleccionada
+    ? rutas
+      .map((ruta) => ({
+        ...ruta,
+        sucursales: ruta.sucursales.filter((sucursal) => (
+          resumenPedidosPorSucursal.get(String(sucursal.id))?.porFecha.has(fechaLoteSeleccionada)
+        )),
+      }))
+      .filter((ruta) => ruta.sucursales.length > 0)
+    : rutas;
 
   useEffect(() => {
     if (!perfilId || !esDespachador) return undefined;
@@ -65,27 +76,58 @@ export default function PedidosDespachador() {
           className="rounded-xl border border-emerald-400/30 bg-slate-900 px-4 py-3 text-slate-100"
         >
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Resumen global de pedidos listos</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Resumen global de pedidos por entregar</p>
             <p className="text-[11px] font-semibold text-slate-400">Totales agrupados por fecha</p>
           </div>
           {resumenGlobalPedidosRuta.length > 0 ? (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-              {resumenGlobalPedidosRuta.map((resumen) => (
-                <div key={resumen.fecha} className="flex items-center justify-between gap-2 rounded-lg bg-slate-800 px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-white">{formatearFechaPedido(resumen.fecha)}</p>
-                    <p className="text-[11px] text-slate-300">
-                      {resumen.pedidos} {resumen.pedidos === 1 ? 'pedido' : 'pedidos'}
-                      {' · '}
-                      {resumen.unidades} {resumen.unidades === 1 ? 'unidad' : 'unidades'}
-                    </p>
-                  </div>
-                  <span className="shrink-0 rounded-full bg-emerald-300 px-2 py-1 text-[10px] font-bold text-emerald-950">
-                    1 lote
-                  </span>
-                </div>
-              ))}
-            </div>
+            <>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFechaLoteSeleccionada(null);
+                    setSucursalSeleccionada(null);
+                  }}
+                  aria-pressed={fechaLoteSeleccionada === null}
+                  className={`rounded-lg border px-3 py-2 text-xs font-bold transition ${
+                    fechaLoteSeleccionada === null
+                      ? 'border-cyan-300 bg-cyan-400 text-cyan-950'
+                      : 'border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  Todas las fechas
+                </button>
+                {resumenGlobalPedidosRuta.map((resumen) => (
+                  <button
+                    type="button"
+                    key={resumen.fecha}
+                    onClick={() => {
+                      setSucursalSeleccionada(null);
+                      setFechaLoteSeleccionada((actual) => actual === resumen.fecha ? null : resumen.fecha);
+                    }}
+                    aria-pressed={fechaLoteSeleccionada === resumen.fecha}
+                    className={`flex items-center gap-3 rounded-lg border px-3 py-2 text-left transition ${
+                      fechaLoteSeleccionada === resumen.fecha
+                        ? 'border-emerald-300 bg-emerald-400 text-emerald-950'
+                        : 'border-slate-700 bg-slate-800 text-white hover:border-emerald-400/60'
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-xs font-bold">{formatearFechaPedido(resumen.fecha)}</span>
+                      <span className="block text-[11px] opacity-80">
+                        {resumen.pedidos} {resumen.pedidos === 1 ? 'pedido' : 'pedidos'} · {resumen.unidades} {resumen.unidades === 1 ? 'unidad' : 'unidades'}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[10px] font-black">1 lote</span>
+                  </button>
+                ))}
+              </div>
+              {fechaLoteSeleccionada && (
+                <p className="mt-2 text-[11px] font-semibold text-emerald-300">
+                  Mostrando rutas del lote {formatearFechaPedido(fechaLoteSeleccionada)}.
+                </p>
+              )}
+            </>
           ) : (
             <p className="text-xs text-slate-300">No hay pedidos listos para recoger.</p>
           )}
@@ -97,7 +139,7 @@ export default function PedidosDespachador() {
         </p>
       ) : (
         <div className="grid items-stretch gap-4 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {rutas.map((ruta) => (
+          {rutasVisibles.map((ruta) => (
             <div key={ruta.id} className="rounded-xl border border-cyan-500/20 bg-slate-900 p-4 text-slate-100">
               <h2 className="flex items-center gap-2 font-bold text-cyan-300">
                 <Route size={17} /> Tu ruta: {ruta.nombre}
@@ -106,8 +148,15 @@ export default function PedidosDespachador() {
                 <ol className="mt-3 flex flex-wrap gap-2">
                   {ruta.sucursales.map((sucursal, index) => {
                     const resumenSucursal = resumenPedidosPorSucursal.get(String(sucursal.id));
-                    const cantidadPedidos = resumenSucursal?.cantidadPedidos || 0;
-                    const cantidadEnCamino = resumenSucursal?.cantidadEnCamino || 0;
+                    const resumenFecha = fechaLoteSeleccionada
+                      ? resumenSucursal?.porFecha.get(fechaLoteSeleccionada)
+                      : null;
+                    const cantidadPedidos = fechaLoteSeleccionada
+                      ? resumenFecha?.cantidadPedidos || 0
+                      : resumenSucursal?.cantidadPedidos || 0;
+                    const cantidadEnCamino = fechaLoteSeleccionada
+                      ? resumenSucursal?.porFecha.get(fechaLoteSeleccionada)?.cantidadEnCamino || 0
+                      : resumenSucursal?.cantidadEnCamino || 0;
                     const tienePedidosListos = cantidadPedidos > 0;
                     const tienePedidos = tienePedidosListos || cantidadEnCamino > 0;
                     const estaSeleccionada = String(sucursalSeleccionada?.id) === String(sucursal.id);
@@ -162,6 +211,9 @@ export default function PedidosDespachador() {
               )}
             </div>
           ))}
+          {rutasVisibles.length === 0 && fechaLoteSeleccionada && (
+            <p className="text-xs text-slate-400">No hay rutas con pedidos listos para esta fecha.</p>
+          )}
         </div>
       )}
     </div>
@@ -184,7 +236,7 @@ export default function PedidosDespachador() {
       )}
       <PedidosOperacion
         titulo="Pedidos de tu ruta"
-        subtitulo="Recoge el pedido en planta y registra su entrega en la sucursal"
+        subtitulo="Consulta los pedidos en camino y registra su entrega en la sucursal"
         color="bg-cyan-500/15 border-cyan-500/25 text-cyan-500"
         panelLateral={esDespachador ? panelRutas : null}
         ocultarTransporteExterno
@@ -192,13 +244,6 @@ export default function PedidosDespachador() {
         filtroSucursal={sucursalSeleccionada}
         onLimpiarFiltroSucursal={() => setSucursalSeleccionada(null)}
         acciones={esDespachador ? [
-          {
-            estado: 'LISTO',
-            texto: 'Recogí el pedido',
-            siguiente: 'RECOGIDO',
-            icono: Truck,
-            clase: 'bg-cyan-500 hover:bg-cyan-600 text-white shadow-lg shadow-cyan-500/20',
-          },
           {
             estado: 'RECOGIDO',
             texto: 'Registrar entrega',
