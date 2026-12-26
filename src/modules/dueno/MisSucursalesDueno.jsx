@@ -394,6 +394,12 @@ export default function MisSucursalesDueno() {
   // ─── Crear pedido ────────────────────────────────────────────────────────────
   const crearPedido = async (e) => {
     e.preventDefault();
+    if (errorHorarioPedido || cargandoConfiguracionMultas || !reglaHorarioPedido) {
+      if (!esPedidoFechaFutura) {
+        setError(errorHorarioPedido || 'No se pudo validar el horario del pedido.');
+        return;
+      }
+    }
     const sucursalId = Number(formPedido.sucursal_id);
     const unidades = Number(formPedido.unidades);
     if (!Number.isInteger(sucursalId) || sucursalId <= 0 || !Number.isInteger(unidades) || unidades <= 0) {
